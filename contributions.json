@@ -1,0 +1,12 @@
+{
+  "id": "github.com/frontierengineer/application-speech",
+  "title": "Speech",
+  "color": "#f97316",
+  "description": "Speaks text aloud on your own workers, with nothing sent anywhere else: Kokoro speaks English in 28 voices. Place it on a worker in Workers, Speech; it downloads its model there the first time, about 155 MB.",
+  "worker": {
+    "speechSynthesizer": {
+      "title": "Kokoro",
+      "description": "Speaks English with Kokoro on the worker it is placed on, in 20 American and 8 British voices, a sentence at a time."
+    }
+  }
+}
