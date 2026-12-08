@@ -28,10 +28,14 @@ export const VOICES: readonly KokoroVoice[] = SPEAKERS.map(voiceOf).sort((a, b) 
 
 export const english = (language: string): boolean => /^en(-|$)/i.test(language);
 
-// The voice an utterance asks for, or the one its language suggests: Emma
-// for British English, else Heart.
-export function voiceFor(voice: string | null, language: string): KokoroVoice | null {
+// The voice an utterance asks for, else the settings' voice, else the one its
+// language suggests: Emma for British English, else Heart.
+export function voiceFor(voice: string | null, language: string, preferred = ''): KokoroVoice | null {
   if (voice !== null) return VOICES.find((offered) => offered.id === voice) ?? null;
+  const chosen = VOICES.find((offered) => offered.id === preferred);
+  if (chosen !== undefined) return chosen;
   const fallback = /^en-gb$/i.test(language) ? 'bf_emma' : 'af_heart';
   return VOICES.find((offered) => offered.id === fallback) ?? null;
 }
+
+export const genderOf = (voice: KokoroVoice): 'female' | 'male' => (voice.id.charAt(1) === 'm' ? 'male' : 'female');

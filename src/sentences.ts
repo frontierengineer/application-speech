@@ -34,3 +34,27 @@ export function sentencesOf(text: string): { sentences: string[]; rest: string }
   }
   return { sentences, rest };
 }
+
+// The first piece of an utterance, cut early so its audio starts sooner: at
+// the first comma, colon or semicolon after at least two words, or after
+// EARLY_WORDS words once the first sentence has at least EARLY_WORDS + 3, so
+// what follows it is no scrap; else the whole first sentence. Null while the
+// text written so far could still become either, unless no more is coming.
+const EARLY_WORDS = 6;
+const SCRAP_WORDS = 3;
+
+export function firstPhraseOf(text: string, ended: boolean): { phrase: string; rest: string } | null {
+  const whole = sentencesOf(text).sentences[0];
+  const complete = whole !== undefined || ended;
+  const regionEnd = whole !== undefined ? text.indexOf(whole) + whole.length : text.length;
+  const words = [...text.slice(0, regionEnd).matchAll(/\S+/g)].map((match) => ({ word: match[0], end: match.index + match[0].length }));
+  const done = words.filter((word) => complete || word.end < regionEnd);
+  const comma = done.findIndex((word, index) => index >= 1 && index < done.length - (complete ? 1 : 0) && /[,;:]["'”’)\]]*$/.test(word.word));
+  const counted = done.length >= EARLY_WORDS + SCRAP_WORDS ? EARLY_WORDS - 1 : -1;
+  const at = [comma, counted].filter((index) => index >= 0).sort((a, b) => a - b)[0];
+  const cut = at !== undefined ? (done[at]?.end ?? regionEnd) : complete ? regionEnd : -1;
+  if (cut < 0) return null;
+  const phrase = text.slice(0, cut).trim();
+  if (phrase === '' && !ended) return null;
+  return { phrase, rest: text.slice(cut).replace(/^\s+/, '') };
+}

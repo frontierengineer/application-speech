@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Result, StoreChange, Subscription } from '../../application';
 import type { Remote } from '../src/files.ts';
 import type { Machine } from '../src/machine.ts';
 import type { Sherpa, Tts } from '../src/runtime.ts';
@@ -15,21 +16,27 @@ export function remoteOf(name: string, text: string): { remote: Remote; bytes: U
 
 export interface FakeSherpa extends Sherpa {
   spoken: string[];
+  requests: { text: string; sid: number; speed: number }[];
   ttsConfigs: object[];
+  // How long each sentence takes to speak; its audio lasts a millisecond for each character.
+  renderMs: number;
 }
 
 export function fakeSherpa(): FakeSherpa {
   const sherpa: FakeSherpa = {
     spoken: [],
+    requests: [],
     ttsConfigs: [],
+    renderMs: 5,
     OfflineTts: {
       async createAsync(config: object): Promise<Tts> {
         sherpa.ttsConfigs.push(config);
         return {
           sampleRate: 24000,
-          async generateAsync({ text, onProgress }) {
+          async generateAsync({ text, sid, speed, onProgress }) {
             sherpa.spoken.push(text);
-            await new Promise((resolve) => { setTimeout(resolve, 5); });
+            sherpa.requests.push({ text, sid, speed });
+            await new Promise((resolve) => { setTimeout(resolve, sherpa.renderMs); });
             const samples = new Float32Array(text.length * 24).fill(0.25);
             const half = samples.subarray(0, Math.floor(samples.length / 2));
             if (onProgress !== undefined && onProgress({ samples: half, progress: 0.5 }) === 0) return { samples: half, sampleRate: 24000 };
@@ -42,8 +49,55 @@ export function fakeSherpa(): FakeSherpa {
   return sherpa;
 }
 
+// The application's store, in memory: what a test reads and writes, every
+// write in order, and watches told of each change after the call answers.
+export interface FakeStore {
+  values: Map<string, unknown>;
+  writes: { key: string; at: number; value: unknown }[];
+  getJson(key: string): Promise<Result<unknown>>;
+  putJson(options: { key: string; value: unknown }): Promise<Result>;
+  delete(key: string): Promise<Result>;
+  list(prefix: string): Promise<Result<string[]>>;
+  watch(prefix: string, handler: (change: StoreChange) => void): Subscription;
+}
+
+export function fakeStore(): FakeStore {
+  const watchers = new Set<{ prefix: string; handler: (change: StoreChange) => void }>();
+  const tell = (change: StoreChange): void => {
+    for (const watcher of [...watchers]) if (change.key.startsWith(watcher.prefix)) queueMicrotask(() => watcher.handler(change));
+  };
+  const store: FakeStore = {
+    values: new Map(),
+    writes: [],
+    async getJson(key) {
+      return { ok: true, value: store.values.has(key) ? JSON.parse(JSON.stringify(store.values.get(key))) : null };
+    },
+    async putJson({ key, value }) {
+      const copy = JSON.parse(JSON.stringify(value));
+      store.values.set(key, copy);
+      store.writes.push({ key, at: Date.now(), value: copy });
+      tell({ key, kind: 'written' });
+      return { ok: true, value: undefined };
+    },
+    async delete(key) {
+      if (store.values.delete(key)) tell({ key, kind: 'deleted' });
+      return { ok: true, value: undefined };
+    },
+    async list(prefix) {
+      return { ok: true, value: [...store.values.keys()].filter((key) => key.startsWith(prefix)).sort() };
+    },
+    watch(prefix, handler) {
+      const watcher = { prefix, handler };
+      watchers.add(watcher);
+      return { unsubscribe: () => void watchers.delete(watcher) };
+    },
+  };
+  return store;
+}
+
 export interface Harness {
   base: string;
+  store: FakeStore;
   machine: Machine;
   sherpa: FakeSherpa;
   served: Map<string, Uint8Array>;
@@ -87,10 +141,12 @@ export function harness(options: { installed?: boolean } = {}): Harness {
     },
     load: () => sherpa,
   };
-  return { base, machine, sherpa, served, fetched, directories };
+  return { base, store: fakeStore(), machine, sherpa, served, fetched, directories };
 }
 
-export const contextOf = (h: Harness) => ({ directories: h.directories }) as never;
+export const WORKER = { id: 'worker-1', title: () => 'Test worker', isConnected: () => true };
+
+export const contextOf = (h: Harness) => ({ directories: h.directories, store: h.store, currentWorker: WORKER }) as never;
 
 export async function eventually<T>(what: string, check: () => T | null | undefined | false, ms = 3000): Promise<T> {
   const deadline = Date.now() + ms;

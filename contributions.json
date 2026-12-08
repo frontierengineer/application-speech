@@ -3,6 +3,19 @@
   "title": "Speech",
   "color": "#f97316",
   "description": "Speaks text aloud on your own workers, with nothing sent anywhere else: Kokoro speaks English in 28 voices. Place it on a worker in Workers, Speech; it downloads its model there the first time, about 155 MB.",
+  "surface": {
+    "panels": [
+      {
+        "id": "activity",
+        "title": "Speech activity",
+        "description": "What Kokoro does on each worker it is placed on, as it speaks: each utterance's text, pieces, renders and audio, timed from its start, with how soon its first audio came and any step slow enough to be heard.",
+        "icon": [{ "d": "M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2", "kind": "outline" }],
+        "minWidth": 320,
+        "minHeight": 240
+      }
+    ],
+    "configuration": {}
+  },
   "worker": {
     "speechSynthesizer": {
       "title": "Kokoro",
