@@ -15,10 +15,11 @@ export function remoteOf(name: string, text: string, at = 'https://models.test')
 }
 
 export interface FakeSherpa extends Sherpa {
+  // The sounds of each sentence it was given, as a string.
   spoken: string[];
-  requests: { text: string; sid: number; speed: number }[];
+  requests: { sounds: string; sid: number; speed: number }[];
   ttsConfigs: object[];
-  // How long each sentence takes to speak; its audio lasts a millisecond for each character.
+  // How long each sentence takes to speak; its audio lasts a millisecond for each sound.
   renderMs: number;
 }
 
@@ -33,14 +34,12 @@ export function fakeSherpa(): FakeSherpa {
         sherpa.ttsConfigs.push(config);
         return {
           sampleRate: 24000,
-          async generateAsync({ text, sid, speed, onProgress }) {
-            sherpa.spoken.push(text);
-            sherpa.requests.push({ text, sid, speed });
+          async generateAsync({ generationConfig: { sid, speed, phonemeCodepoints } }) {
+            const sounds = phonemeCodepoints.map((codes) => String.fromCodePoint(...codes)).join('|');
+            sherpa.spoken.push(sounds);
+            sherpa.requests.push({ sounds, sid, speed });
             await new Promise((resolve) => { setTimeout(resolve, sherpa.renderMs); });
-            const samples = new Float32Array(text.length * 24).fill(0.25);
-            const half = samples.subarray(0, Math.floor(samples.length / 2));
-            if (onProgress !== undefined && onProgress({ samples: half, progress: 0.5 }) === 0) return { samples: half, sampleRate: 24000 };
-            return { samples, sampleRate: 24000 };
+            return { samples: new Float32Array(sounds.length * 24).fill(0.25), sampleRate: 24000 };
           },
         };
       },

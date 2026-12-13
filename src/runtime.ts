@@ -15,9 +15,20 @@ export interface Waveform {
   sampleRate: number;
 }
 
+export interface GenerationConfig {
+  sid: number;
+  speed: number;
+  // How much of each pause is kept: 1 is all of it, as Kokoro makes it.
+  silenceScale: number;
+  // The sounds of each input, as the codes of their characters, spoken in
+  // place of text. Given text, sherpa-onnx would say it in pieces cut at each
+  // comma, and skip every word its lexicon lacks without a sound.
+  phonemeCodepoints: number[][];
+}
+
 export interface Tts {
   sampleRate: number;
-  generateAsync(request: { text: string; sid: number; speed: number; onProgress?: (info: { samples: Float32Array; progress: number }) => number | boolean | void }): Promise<Waveform>;
+  generateAsync(request: { text: string; generationConfig: GenerationConfig }): Promise<Waveform>;
 }
 
 // What of sherpa-onnx-node the engines use.

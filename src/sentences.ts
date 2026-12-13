@@ -1,60 +1,64 @@
-// Splits text as it streams in into what can be spoken now: each whole
-// sentence, and what is left to wait for more. A sentence ends at a full
-// stop, question or exclamation mark followed by a space, or at a line
-// break, but not after a title or an initial. Text that runs on past
-// LONGEST characters is cut at its last comma, colon, semicolon or space, so
-// a long sentence starts speaking before it ends.
-const ABBREVIATIONS = new Set(['mr', 'mrs', 'ms', 'dr', 'st', 'vs', 'etc', 'jr', 'sr', 'prof', 'inc', 'ltd', 'no', 'fig', 'approx', 'e.g', 'i.e', 'cf']);
-const LONGEST = 300;
-const BOUNDARY = /([.!?…]+)(["'”’)\]]*)(\s+)|\n+/g;
+// Text arrives a few words at a time, as an agent writes it, and is spoken a
+// whole sentence at a time, for a sentence cut short is said as if it ended
+// there. A sentence ends at a full stop, a question or an exclamation mark, or
+// at the end of its line, and nowhere else.
 
-const continues = (before: string): boolean => {
-  const word = /(\S+)\.$/.exec(before)?.[1]?.toLowerCase() ?? '';
-  return ABBREVIATIONS.has(word) || /^[a-z]$/.test(word) || /^([a-z]\.)+[a-z]$/.test(word);
-};
+// What a full stop follows without ending a sentence; what it may follow at
+// the end of one; and what it ends only when no number comes next.
+const TITLES = new Set(['mr', 'mrs', 'ms', 'dr', 'st', 'prof', 'vs', 'cf', 'e.g', 'i.e', 'approx']);
+const ENDINGS = new Set(['jr', 'sr', 'inc', 'ltd']);
+const NUMBERED = new Set(['no', 'nos', 'fig', 'sec', 'ch', 'p', 'pp', 'vol']);
 
+const CLOSERS = `["'”’)\\]*_\`]*`;
+const BOUNDARY = new RegExp(`[.!?…]+${CLOSERS}\\s+|\\n\\s*`, 'g');
+const ENDED = new RegExp(`[.!?…]${CLOSERS}$`);
+const TRAILING = new RegExp(`${CLOSERS}$`);
+
+// Whether the sentence written so far, which a full stop or the like follows,
+// goes on after it: "Dr.", an initial, "e.g.", or the number of an item in a
+// list. after is what comes next: empty when that has yet to come, so "etc."
+// may go on, and null when nothing is coming.
+function goesOn(written: string, after: string | null): boolean {
+  const bare = written.trimEnd().replace(TRAILING, '');
+  if (/(?:\.\.|…)$/.test(bare)) return after !== null && /^(?:$|[a-z])/.test(after);
+  if (!bare.endsWith('.')) return false;
+  const word = /([^\s("'“‘*_]+)\.$/.exec(bare)?.[1]?.toLowerCase() ?? '';
+  if (TITLES.has(word) || /^[a-z]$/.test(word) || /^[\s*_#>"'(-]*\d{1,3}\.$/.test(bare)) return true;
+  if (after === null) return false;
+  if (NUMBERED.has(word)) return /^(?:$|\d)/.test(after);
+  if (word === 'etc') return !/^[A-Z]/.test(after);
+  return ENDINGS.has(word) || /^(?:[a-z]\.)+[a-z]$/.test(word);
+}
+
+// The whole sentences at the start of text, and what is left, whose end has
+// not come.
 export function sentencesOf(text: string): { sentences: string[]; rest: string } {
   const sentences: string[] = [];
   let start = 0;
   for (const match of text.matchAll(BOUNDARY)) {
     const end = match.index + match[0].length;
-    if (match[1] !== undefined && match[1] === '.' && continues(text.slice(start, match.index + 1))) continue;
+    if (!match[0].includes('\n') && goesOn(text.slice(start, end), text.slice(end))) continue;
     const sentence = text.slice(start, end).trim();
     if (sentence !== '') sentences.push(sentence);
     start = end;
   }
-  let rest = text.slice(start);
-  while (rest.length > LONGEST) {
-    const window = rest.slice(0, LONGEST);
-    const cut = Math.max(window.lastIndexOf(', '), window.lastIndexOf('; '), window.lastIndexOf(': '));
-    const at = cut > 0 ? cut + 1 : window.lastIndexOf(' ') > 0 ? window.lastIndexOf(' ') : LONGEST;
-    const piece = rest.slice(0, at).trim();
-    if (piece !== '') sentences.push(piece);
-    rest = rest.slice(at).replace(/^\s+/, '');
-  }
-  return { sentences, rest };
+  return { sentences, rest: text.slice(start) };
 }
 
-// The first piece of an utterance, cut early so its audio starts sooner: at
-// the first comma, colon or semicolon after at least two words, or after
-// EARLY_WORDS words once the first sentence has at least EARLY_WORDS + 3, so
-// what follows it is no scrap; else the whole first sentence. Null while the
-// text written so far could still become either, unless no more is coming.
-const EARLY_WORDS = 6;
-const SCRAP_WORDS = 3;
+// Whether text ends a sentence as it stands, with nothing more coming.
+export const ended = (text: string): boolean => ENDED.test(text.trimEnd()) && !goesOn(text, null);
 
-export function firstPhraseOf(text: string, ended: boolean): { phrase: string; rest: string } | null {
-  const whole = sentencesOf(text).sentences[0];
-  const complete = whole !== undefined || ended;
-  const regionEnd = whole !== undefined ? text.indexOf(whole) + whole.length : text.length;
-  const words = [...text.slice(0, regionEnd).matchAll(/\S+/g)].map((match) => ({ word: match[0], end: match.index + match[0].length }));
-  const done = words.filter((word) => complete || word.end < regionEnd);
-  const comma = done.findIndex((word, index) => index >= 1 && index < done.length - (complete ? 1 : 0) && /[,;:]["'”’)\]]*$/.test(word.word));
-  const counted = done.length >= EARLY_WORDS + SCRAP_WORDS ? EARLY_WORDS - 1 : -1;
-  const at = [comma, counted].filter((index) => index >= 0).sort((a, b) => a - b)[0];
-  const cut = at !== undefined ? (done[at]?.end ?? regionEnd) : complete ? regionEnd : -1;
-  if (cut < 0) return null;
-  const phrase = text.slice(0, cut).trim();
-  if (phrase === '' && !ended) return null;
-  return { phrase, rest: text.slice(cut).replace(/^\s+/, '') };
+// sounds in as few parts as have no more than most, cut between words, each
+// about as long as the others so that none is a scrap.
+export function parted(sounds: string, most: number): string[] {
+  const parts: string[] = [];
+  let rest = sounds;
+  while (rest.length > most) {
+    const even = Math.ceil(rest.length / Math.ceil(rest.length / most));
+    const space = rest.lastIndexOf(' ', even);
+    const cut = space > 0 ? space : even;
+    parts.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  return [...parts, rest].filter((part) => part !== '');
 }

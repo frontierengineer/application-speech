@@ -4,9 +4,9 @@ import { Activity, ACTIVITY_PREFIX, type Readiness } from './activity.ts';
 import { fetchAll, missing, removeAllBut, share } from './files.ts';
 import { type Machine, messageOf } from './machine.ts';
 import { EARLIER_MODEL, type Model, modelOf, MODELS } from './models.ts';
-import { pcmOf } from './pcm.ts';
+import { pcmOf, trimmed } from './pcm.ts';
 import { Preparation, type Prepared, Serial } from './preparing.ts';
-import { firstPhraseOf, sentencesOf } from './sentences.ts';
+import { ended, parted, sentencesOf } from './sentences.ts';
 import { sherpaOnnx } from './runtime.ts';
 import { DEFAULT_SETTINGS, type Settings, SETTINGS_KEY, settingsOf, threadsFor } from './settings.ts';
 import { type Speaker, Speakers } from './speakers.ts';
@@ -20,12 +20,19 @@ import { english, type KokoroVoice, voiceFor } from './voices.ts';
 const SETTINGS_WAIT_MS = 3000;
 const SETTINGS_AGAIN_MS = 60_000;
 const READING = 'Reading the settings of Speech.';
+// How long a sentence that has ended waits for more text before it is spoken:
+// longer than an agent leaves between two words it writes, as "3." may yet be
+// "3.5", and too short to be heard as a wait.
+const SENTENCE_WAIT_MS = 400;
+// The most sounds Kokoro is given at once. It has a style for each length up
+// to 510, and sherpa-onnx cuts what is longer than 400, within a word.
+const LONGEST = 400;
 
 const shortened = (text: string, longest = 60): string => (text.length <= longest ? text : `${text.slice(0, longest - 1)}…`);
 const streamId = (): string => Math.random().toString(36).slice(2, 7).padEnd(5, '0');
 
 const describeSettings = (settings: Settings, threads: number, model: Model): string =>
-  `model ${model.title}, voice ${settings.voice === '' ? 'by language' : settings.voice}, speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}, ${threads} threads${settings.threads === 0 ? ' (automatic)' : ''}`;
+  `model ${model.title}, voice ${settings.voice === '' ? 'by language' : settings.voice}, speed ${settings.speed}, ${threads} threads${settings.threads === 0 ? ' (automatic)' : ''}`;
 
 interface Spoken {
   model: Model;
@@ -43,26 +50,26 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
   const openedAt = machine.now();
   let held = '';
   let cancelled = false;
-  let first = settings.firstPhraseEarly;
+  let stopWaiting: () => void = () => undefined;
   let pieces = 0;
   let firstTextAt: number | null = null;
   let firstAudioAt: number | null = null;
   let audioMs = 0;
   const spoken: Promise<void>[] = [];
   activity.setVoice(voice.id);
-  note('opened', `${voice.title} (${voice.id}), ${model.title}, speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}`);
+  note('opened', `${voice.title} (${voice.id}), ${model.title}, speed ${settings.speed}`);
 
-  // Audio as Kokoro makes it: the first of the utterance says how long it
-  // took from its first text, and the first of each later piece whether the
-  // audio before it would have run out first, though the piece was waiting.
-  const made = (samples: Float32Array, rate: number, piece: number, queuedAt: number, firstOfPiece: boolean): Uint8Array => {
+  // A piece's audio: the first of the utterance says how long it took from
+  // its first text, and each later one whether the audio before it would have
+  // run out first, though the piece was waiting.
+  const made = (samples: Float32Array, rate: number, piece: number, queuedAt: number): Uint8Array => {
     const now = machine.now();
     const ms = (samples.length / rate) * 1000;
     if (firstAudioAt === null) {
       firstAudioAt = now;
       const after = now - (firstTextAt ?? openedAt);
       note('first-audio', `first audio after ${after} ms`, { ms: after });
-    } else if (firstOfPiece) {
+    } else {
       const runsOut = firstAudioAt + audioMs;
       if (now > runsOut && queuedAt < runsOut) note('underrun', `piece ${piece} was ready ${Math.round(now - runsOut)} ms after the audio before it would have run out`, { ms: now - runsOut });
     }
@@ -72,48 +79,25 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     return audio;
   };
 
-  const say = (text: string): void => {
-    const words = speakable(text, speaker.known);
-    if (!/[a-z]/i.test(words)) return;
+  const saySounds = (sounds: string, text: string): void => {
     pieces += 1;
     const piece = pieces;
     const queuedAt = machine.now();
-    note('queued', `piece ${piece}: "${shortened(text)}"`);
+    note('queued', `piece ${piece}: "${shortened(text)}", said ${shortened(sounds)}`);
     spoken.push(speaker.speaking.run(async () => {
       if (cancelled) return;
       const began = machine.now();
       note('rendering', `piece ${piece}${began - queuedAt >= 10 ? `, after waiting ${began - queuedAt} ms for Kokoro` : ''}`);
-      let sent = 0;
-      let firstOfPiece = true;
-      let publishing = Promise.resolve();
-      const send = (samples: Float32Array, rate: number): void => {
-        const audio = made(samples, rate, piece, queuedAt, firstOfPiece);
-        firstOfPiece = false;
-        publishing = publishing.then(async () => {
-          if (cancelled) return;
-          const taken = await input.publish({ audio });
-          if (!taken.ok) {
-            cancelled = true;
-            note('error', `the audio was not taken: ${taken.message}`);
-          }
-        });
-      };
-      const generated = await speaker.tts.generateAsync({
-        text: words,
-        sid: voice.sid,
-        speed: settings.speed,
-        onProgress: ({ samples }) => {
-          if (cancelled) return 0;
-          sent += samples.length;
-          send(samples.slice(), speaker.tts.sampleRate);
-          return 1;
-        },
-      });
+      const generated = await speaker.tts.generateAsync({ text: '', generationConfig: { sid: voice.sid, speed: settings.speed, silenceScale: 1, phonemeCodepoints: [[...sounds].map((sound) => sound.codePointAt(0) ?? 0)] } });
+      const samples = trimmed(generated.samples, generated.sampleRate);
       const renderMs = machine.now() - began;
-      const seconds = generated.samples.length / generated.sampleRate;
+      const seconds = samples.length / generated.sampleRate;
       note('rendered', `piece ${piece}: ${seconds.toFixed(2)} s of audio${seconds > 0 ? `, real-time factor ${(renderMs / 1000 / seconds).toFixed(2)}` : ''}`, { ms: renderMs, audioMs: seconds * 1000 });
-      if (!cancelled && generated.samples.length > sent) send(generated.samples.slice(sent), generated.sampleRate);
-      await publishing;
+      if (cancelled || samples.length === 0) return;
+      const taken = await input.publish({ audio: made(samples, generated.sampleRate, piece, queuedAt) });
+      if (taken.ok || cancelled) return;
+      cancelled = true;
+      note('error', `the audio was not taken: ${taken.message}`);
     }).catch((thrown: unknown) => {
       if (cancelled) return;
       cancelled = true;
@@ -123,43 +107,60 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     }));
   };
 
-  // What is held, spoken as whole sentences, the first of them perhaps cut
-  // early, and what is left over at the end, when more is coming or not.
-  const sayFrom = (ended: boolean): void => {
-    if (first && held.trim() !== '') {
-      const cut = firstPhraseOf(held, ended);
-      if (cut === null) return;
-      first = false;
-      held = cut.rest;
-      say(cut.phrase);
-    }
+  const holding = (): string => (held.trim() === '' ? 'nothing held' : `"${shortened(held.trim())}" held`);
+  const soundsOf = (text: string): string => speaker.pronunciation.of(speakable(text));
+  const say = (text: string): void => {
+    const sounds = soundsOf(text);
+    if (/\p{L}/u.test(sounds)) for (const part of parted(sounds, LONGEST)) saySounds(part, text.trim());
+  };
+
+  // The sentences held whole are spoken. Text that runs on without an end is
+  // too, up to a space, once it has more sounds than Kokoro takes at once.
+  const sayWhole = (): void => {
     const { sentences, rest } = sentencesOf(held);
     held = rest;
     for (const sentence of sentences) say(sentence);
-    if (ended) {
-      held = '';
-      say(rest);
+    while (held.length > LONGEST / 2) {
+      const sounds = soundsOf(held).length;
+      const cut = sounds > LONGEST ? held.lastIndexOf(' ', Math.floor((held.length * LONGEST) / sounds)) : 0;
+      if (cut <= 0) break;
+      say(held.slice(0, cut));
+      held = held.slice(cut + 1);
     }
   };
 
-  const sayHeld = async (kind: 'flush' | 'end'): Promise<void> => {
-    note(kind, held.trim() === '' ? 'nothing held' : `"${shortened(held.trim())}" held`);
-    sayFrom(true);
-    await Promise.all(spoken);
-    if (kind === 'end') note('ended', `${pieces} pieces, ${(audioMs / 1000).toFixed(2)} s of audio${cancelled ? ', stopped early' : ''}`, { ms: machine.now() - openedAt, audioMs });
+  const sayAll = (): void => {
+    stopWaiting();
+    sayWhole();
+    const rest = held;
+    held = '';
+    say(rest);
   };
 
   return {
     sampleRate: speaker.tts.sampleRate,
     async write(text) {
+      stopWaiting();
       if (firstTextAt === null && text.trim() !== '') firstTextAt = machine.now();
       activity.received(stream, text.length);
       held += text;
-      sayFrom(false);
+      sayWhole();
+      if (ended(held)) stopWaiting = machine.later(SENTENCE_WAIT_MS, sayAll);
     },
-    flush: () => sayHeld('flush'),
-    end: () => sayHeld('end'),
+    // Answers without waiting for the audio, as what is written next, and a
+    // cancel, wait for the answer.
+    async flush() {
+      note('flush', holding());
+      sayAll();
+    },
+    async end() {
+      note('end', holding());
+      sayAll();
+      await Promise.all(spoken);
+      note('ended', `${pieces} pieces, ${(audioMs / 1000).toFixed(2)} s of audio${cancelled ? ', stopped early' : ''}`, { ms: machine.now() - openedAt, audioMs });
+    },
     async cancel() {
+      stopWaiting();
       note('cancel', `${held.length} chars held were dropped`);
       cancelled = true;
       held = '';
@@ -189,9 +190,9 @@ const quietly = (subscribe: () => Subscription): Subscription => {
 
 // Kokoro on this worker: it installs sherpa-onnx in the application's own
 // directory, downloads the model its settings name to a directory of the
-// model's own in the engine's, and loads it with the American lexicon, all
-// from the moment it mounts; the British one loads the first time a British
-// voice speaks. It speaks with the settings in the store, following them as
+// model's own in the engine's, and loads it and the American lexicon, all from
+// the moment it mounts; the British one loads the first time a British voice
+// speaks. It speaks with the settings in the store, following them as
 // they change: another model is got ready in place of the one in use, whose
 // files are removed only then, and until then it answers Unavailable, saying
 // how far it has got, as a probe that answered ready would hide that. It

@@ -4,13 +4,14 @@ import type { Activity } from './activity.ts';
 import { type Machine, messageOf } from './machine.ts';
 import type { Model } from './models.ts';
 import { Serial } from './preparing.ts';
+import { Pronunciation } from './pronounce.ts';
 import type { Sherpa, Tts } from './runtime.ts';
 import type { Accent } from './voices.ts';
 
-// A model loaded with one accent's lexicon, and the words that lexicon knows.
+// A model loaded, and how an accent says each word.
 export interface Speaker {
   tts: Tts;
-  known: (word: string) => boolean;
+  pronunciation: Pronunciation;
   // Kokoro speaks one sentence at a time, for every utterance on this worker.
   speaking: Serial;
 }
@@ -19,13 +20,15 @@ export type Loaded = { ok: true; speaker: Speaker } | { ok: false; reason: strin
 
 const ACCENTS: Record<Accent, string> = { us: 'American', gb: 'British' };
 
-async function wordsOf(lexicon: string): Promise<Set<string>> {
-  const words = new Set<string>();
-  for (const line of (await readFile(lexicon, 'utf8')).split('\n')) {
+// A lexicon has a word on each line and its sounds after it, a space between
+// each.
+async function lexiconOf(path: string): Promise<Map<string, string>> {
+  const lexicon = new Map<string, string>();
+  for (const line of (await readFile(path, 'utf8')).split('\n')) {
     const space = line.indexOf(' ');
-    if (space > 0) words.add(line.slice(0, space).toLowerCase());
+    if (space > 0) lexicon.set(line.slice(0, space).toLowerCase(), line.slice(space + 1).replace(/\s/g, ''));
   }
-  return words;
+  return lexicon;
 }
 
 export interface SpeakersOptions {
@@ -40,58 +43,73 @@ export interface SpeakersOptions {
   loads: Set<Promise<unknown>>;
 }
 
-// A model's speakers on this worker, one for each accent, each loaded the
-// first time it is asked for. One that did not load is tried again the next
-// time.
+// A model's speakers on this worker, one for each accent: the model is loaded
+// once for them all, and each accent's lexicon the first time it is asked for.
+// What did not load is tried again the next time.
 export class Speakers {
-  private readonly held = new Map<Accent, Promise<Loaded>>();
+  private model: Promise<Tts> | null = null;
+  private readonly accents = new Map<Accent, Promise<Pronunciation>>();
+  private readonly speaking = new Serial();
   private readonly options: SpeakersOptions;
 
   constructor(options: SpeakersOptions) {
     this.options = options;
   }
 
-  of(accent: Accent): Promise<Loaded> {
-    const held = this.held.get(accent);
-    if (held !== undefined) return held;
-    const loading = this.load(accent);
-    this.held.set(accent, loading);
-    this.options.loads.add(loading);
-    void loading.then((loaded) => {
-      this.options.loads.delete(loading);
-      if (!loaded.ok && this.held.get(accent) === loading) this.held.delete(accent);
+  async of(accent: Accent): Promise<Loaded> {
+    try {
+      const [tts, pronunciation] = await Promise.all([this.loaded(), this.lexicon(accent)]);
+      return { ok: true, speaker: { tts, pronunciation, speaking: this.speaking } };
+    } catch (thrown) {
+      return { ok: false, reason: messageOf(thrown) };
+    }
+  }
+
+  // Loads the model again, as once the threads changed.
+  again(): void {
+    this.model = null;
+    this.loaded().catch(() => undefined);
+  }
+
+  private loaded(): Promise<Tts> {
+    if (this.model !== null) return this.model;
+    const { sherpa, model, directory } = this.options;
+    const threads = this.options.threads();
+    const loading = this.load(model.title, `, on ${threads} threads`, () => sherpa.OfflineTts.createAsync({
+      model: { kokoro: { model: join(directory, model.weights), voices: join(directory, 'voices.bin'), tokens: join(directory, 'tokens.txt') }, numThreads: threads, provider: 'cpu', debug: false },
+      maxNumSentences: 1,
+    }));
+    this.model = loading;
+    loading.catch(() => {
+      if (this.model === loading) this.model = null;
     });
     return loading;
   }
 
-  // Loads again each accent it has, as once the threads changed.
-  again(): void {
-    const accents = [...this.held.keys()];
-    this.held.clear();
-    for (const accent of accents) void this.of(accent);
+  private lexicon(accent: Accent): Promise<Pronunciation> {
+    const held = this.accents.get(accent);
+    if (held !== undefined) return held;
+    const loading = this.load(`The ${ACCENTS[accent]} lexicon`, '', async () => new Pronunciation(accent, await lexiconOf(join(this.options.directory, `lexicon-${accent}-en.txt`))));
+    this.accents.set(accent, loading);
+    loading.catch(() => this.accents.delete(accent));
+    return loading;
   }
 
-  private async load(accent: Accent): Promise<Loaded> {
-    const { machine, activity, sherpa, model, directory } = this.options;
-    const threads = this.options.threads();
-    const lexicon = join(directory, `lexicon-${accent}-en.txt`);
+  private load<T>(what: string, how: string, run: () => Promise<T>): Promise<T> {
+    const { machine, activity, loads } = this.options;
     const began = machine.now();
-    const what = `with the ${ACCENTS[accent]} lexicon, on ${threads} threads`;
-    activity.record('', 'loading', `${model.title} ${what}`);
-    try {
-      const [tts, words] = await Promise.all([
-        sherpa.OfflineTts.createAsync({
-          model: { kokoro: { model: join(directory, model.weights), voices: join(directory, 'voices.bin'), tokens: join(directory, 'tokens.txt'), lexicon }, numThreads: threads, provider: 'cpu', debug: false },
-          maxNumSentences: 1,
-        }),
-        wordsOf(lexicon),
-      ]);
-      activity.record('', 'ready', `${model.title} loaded ${what}`, { ms: machine.now() - began });
-      return { ok: true, speaker: { tts, known: (word) => words.has(word), speaking: new Serial() } };
-    } catch (thrown) {
-      const reason = `${model.title} did not load: ${messageOf(thrown)}`;
+    activity.record('', 'loading', `${what}${how}`);
+    const loading = Promise.resolve().then(run).then((value) => {
+      activity.record('', 'ready', `${what} loaded${how}`, { ms: machine.now() - began });
+      return value;
+    }, (thrown: unknown) => {
+      const reason = `${what} did not load: ${messageOf(thrown)}`;
       activity.record('', 'failed', reason, { ms: machine.now() - began });
-      return { ok: false, reason };
-    }
+      throw new Error(reason);
+    });
+    const settled = loading.then(() => undefined, () => undefined);
+    loads.add(settled);
+    void settled.then(() => loads.delete(settled));
+    return loading;
   }
 }

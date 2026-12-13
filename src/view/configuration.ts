@@ -15,10 +15,9 @@ const same = (a: Settings, b: Settings): boolean => JSON.stringify(a) === JSON.s
 
 // Speech's configuration view: the Kokoro model every worker speaks with and
 // how far each has got with it, the voice an utterance speaks with when its
-// caller names none, the speed, whether the first phrase is cut early, and
-// the threads Kokoro renders with, saved to the store for every worker's
-// engine to follow; and a sample, whose text a person edits, spoken in the
-// chosen voice.
+// caller names none, the speed, and the threads Kokoro renders with, saved to
+// the store for every worker's engine to follow; and a sample, whose text a
+// person edits, spoken in the chosen voice.
 export function mountConfiguration(context: ConfigurationContext): ConfigurationMountAnswer {
   const t = (token: string, values: Record<string, string | number> = {}): string => text(context, token, values);
   const language = context.currentSurface.language();
@@ -41,7 +40,6 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
   const voice = h('select', { name: 'voice', ...info(t('settings.voice'), t('info.voice')) });
   const speed = h('input', { type: 'range', name: 'speed', min: String(SPEEDS.lowest), max: String(SPEEDS.highest), step: '0.01', ...info(t('settings.speed'), t('info.speed')) });
   const speedShown = h('output');
-  const early = h('input', { type: 'checkbox', name: 'firstPhraseEarly', ...info(t('settings.early'), t('info.early')) });
   const threads = h('input', { type: 'number', name: 'threads', min: '0', max: String(MOST_THREADS), step: '1', inputmode: 'numeric', ...info(t('settings.threads'), t('info.threads')) });
   const status = h('p', { class: 'status', role: 'status' });
 
@@ -64,7 +62,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     }
     voice.value = voiceAmong(modelOf(model).voices, picked);
   };
-  const chosen = (): Settings => settingsOf({ model: chosenModel(), voice: voice.value, speed: Number(speed.value), firstPhraseEarly: early.checked, threads: threads.value === '' ? 0 : Number(threads.value) });
+  const chosen = (): Settings => settingsOf({ model: chosenModel(), voice: voice.value, speed: Number(speed.value), threads: threads.value === '' ? 0 : Number(threads.value) });
   const showSpeed = (): void => {
     speedShown.textContent = t('settings.speed_value', { speed: Number(speed.value).toFixed(2) });
   };
@@ -72,7 +70,6 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     for (const [id, radio] of radios) radio.checked = id === settings.model;
     listVoices(settings.model, settings.voice);
     speed.value = String(settings.speed);
-    early.checked = settings.firstPhraseEarly;
     threads.value = String(settings.threads);
     showSpeed();
   };
@@ -149,7 +146,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     const said = sampleText.value;
     const own: { utterance: Utterance | null } = { utterance: null };
     const form = chosen();
-    const unsaved = form.model !== saved.model || form.speed !== saved.speed || form.firstPhraseEarly !== saved.firstPhraseEarly;
+    const unsaved = form.model !== saved.model || form.speed !== saved.speed;
     const using = { model: modelOf(saved.model).title, speed: saved.speed };
     let heard = false;
     const over = (message: string, tone: 'danger' | null = null): void => {
@@ -219,7 +216,6 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     h('fieldset', {}, h('legend', {}, t('settings.model')), h('div', { class: 'models' }, models), readiness),
     h('label', {}, t('settings.voice'), voice, h('small', {}, t('settings.voice_hint'))),
     h('label', { class: 'speed' }, h('span', { class: 'speed-head' }, t('settings.speed'), speedShown), speed, h('small', {}, t('settings.speed_hint'))),
-    h('div', { class: 'check' }, h('label', {}, early, t('settings.early')), h('small', {}, t('settings.early_hint'))),
     h('label', {}, t('settings.threads'), threads, h('small', {}, t('settings.threads_hint'))),
     h('div', { class: 'buttons' },
       h('button', { type: 'submit', 'data-variant': 'primary', ...info(t('settings.save'), t('info.save')) }, t('settings.save')),

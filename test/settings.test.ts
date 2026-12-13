@@ -4,11 +4,12 @@ import { DEFAULT_SETTINGS, settingsOf, threadsFor } from '../src/settings.ts';
 import { DEFAULT_MODEL, MODELS, modelOf } from '../src/models.ts';
 import { genderOf, V1_0, V1_1, voiceFor } from '../src/voices.ts';
 
-test('settings missing or of the wrong type are their defaults: Kokoro v1.0 in full precision, Heart, Kokoro\'s own pace, the first phrase early, threads chosen', () => {
-  assert.deepEqual(DEFAULT_SETTINGS, { model: 'kokoro-v1.0', voice: 'af_heart', speed: 1, firstPhraseEarly: true, threads: 0 });
+test('settings missing or of the wrong type are their defaults: Kokoro v1.0 in full precision, Heart, Kokoro\'s own pace, threads chosen', () => {
+  assert.deepEqual(DEFAULT_SETTINGS, { model: 'kokoro-v1.0', voice: 'af_heart', speed: 1, threads: 0 });
   for (const stored of [null, undefined, 'af_bella', 42, [], {}]) assert.deepEqual(settingsOf(stored), DEFAULT_SETTINGS);
-  assert.deepEqual(settingsOf({ model: 1, voice: 7, speed: 'fast', firstPhraseEarly: 'yes', threads: null }), DEFAULT_SETTINGS);
-  assert.deepEqual(settingsOf({ voice: 'bm_george', speed: 1.26, firstPhraseEarly: false, threads: 2 }), { model: 'kokoro-v1.0', voice: 'bm_george', speed: 1.26, firstPhraseEarly: false, threads: 2 });
+  assert.deepEqual(settingsOf({ model: 1, voice: 7, speed: 'fast', threads: null }), DEFAULT_SETTINGS);
+  assert.deepEqual(settingsOf({ voice: 'bm_george', speed: 1.26, threads: 2 }), { model: 'kokoro-v1.0', voice: 'bm_george', speed: 1.26, threads: 2 });
+  assert.deepEqual(settingsOf({ voice: 'bm_george', speed: 1.26, firstPhraseEarly: true, threads: 2 }), { model: 'kokoro-v1.0', voice: 'bm_george', speed: 1.26, threads: 2 }, 'what an earlier version saved is read without what it no longer has');
   assert.equal(settingsOf({ voice: '' }).voice, '');
 });
 

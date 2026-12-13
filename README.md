@@ -52,7 +52,8 @@ there, and its readiness in Workers, Speech says how far it has got:
    continues where it stopped. A file another model there already has under
    the same pin, such as a lexicon, is shared rather than downloaded again.
    The engine's directory is removed when the engine moves off the worker.
-3. **Loads the model** into memory, then removes every other model's files
+3. **Loads the model** and the American lexicon into memory, the British one
+   once a British voice is to speak, then removes every other model's files
    from the engine's directory, among them those an earlier version kept
    there itself.
 
@@ -68,36 +69,63 @@ Speech. The old model's files stay until the new one is ready.
 
 ## How it speaks
 
-Text is spoken a sentence at a time, as soon as each sentence is whole, so
-an agent's streamed reply starts speaking after its first sentence. A long
-run of text without a full stop is cut at a comma. `flush()` and `end()`
-speak whatever is left.
+Text is spoken a whole sentence at a time (`src/sentences.ts`), each rendered
+in one go so that it is said as one. A sentence ends at a full stop, a question
+or an exclamation mark, or at the end of its line. It is never cut at a comma, a
+dash, a semicolon or a colon: those stay in it, as the pauses Kokoro makes of
+them. "Dr.", "e.g.", an initial, a decimal point and the number of an item in a
+list end none.
 
-**The first phrase early.** What matters most is how soon the first audio
-comes, so the first piece of each utterance is cut short
-(`firstPhraseOf` in `src/sentences.ts`): at its first comma, colon or
-semicolon after at least two words, or, once the first sentence has at least
-nine words with no such mark among its first six, after six words. A short
-first sentence is spoken whole. Every later piece is a whole sentence, so
-the rest keeps its natural phrasing. While the first sentence is still
-arriving and could become either, it waits for more text, which for a
-streamed reply is a few tokens. It is on by default, and the configuration
-view turns it off.
+- A sentence with more text after it is spoken at once. One that has ended with
+  nothing after it yet, as the last before an agent pauses, is spoken once no
+  more text has come for 400 ms: longer than an agent leaves between two words,
+  since "3." may yet be "3.5", and too short to be heard as a wait.
+- `flush()` speaks all that is held at once, whole or not, and answers without
+  waiting for its audio. `end()` does too, and answers once it is all published.
+- Text that runs on with no sentence's end is spoken once it has more than 400
+  sounds, about 70 words, and a sentence longer than that is said in even parts.
+  Either is cut between two words. That is the most sherpa-onnx gives the model
+  at once, before it cuts by itself within a word; the model has a style for
+  each length up to 510.
 
-Kokoro, as sherpa-onnx runs it, says only the words in its lexicon and skips
-the rest without a sound. So the text is first turned into words the lexicon
-knows (`src/speakable.ts`):
+A sentence's own pauses are kept as Kokoro makes them. Of the silence it leaves
+before and after one, a tenth and a quarter of a second are.
 
-- numbers, as amounts, money, percentages, ordinals, years, decades, times,
-  versions and ranges: "$42.50 in 2026" is "forty two dollars and fifty
-  cents in twenty twenty six";
-- a possessive it does not know as the plural, which sounds the same
-  ("Baker's" is "bakers"), else without its 's;
-- a word it does not know as the known words it is made of
-  ("Frontierengineer" is "frontier engineer", "GitHub" is "Git Hub"), a
-  plural it lacks as its singular, else spelled out letter by letter, as an
-  acronym is;
-- a link as "a link", and Markdown's marks dropped.
+### How words are said
+
+Kokoro is given sounds, not letters. sherpa-onnx can look words up in the
+model's lexicon itself, but then says a sentence in pieces cut at each comma,
+skips a word the lexicon lacks without a sound, and has no other way to say one,
+since it dropped espeak-ng in 2.0. The lexicon lacks much: most plurals and
+tenses of the words it has ("deployed", "created", "repos"), names ("Ian",
+"GitHub") and jargon ("kubectl", "JSON"). So this Application works out the
+sounds itself, and gives sherpa-onnx those.
+
+First the text is put in words (`src/speakable.ts`): amounts, money,
+percentages, ordinals, years, decades, dates, times, versions, ranges and units,
+so "$42.50 in 2026" is "forty two dollars and fifty cents in twenty twenty six"
+and "300 ms" is "three hundred milliseconds"; abbreviations as what they are
+short for; a file's name with its dot, so "speakable.ts" is "speakable dot T S";
+a link as "a link"; and Markdown's marks dropped. Then each word is said
+(`src/pronounce.ts`) by the first of these that knows it:
+
+1. **Its own way**, for the names and jargon an agent writes most, listed with
+   their sounds in `src/said.ts`: "kubectl" is "cube control", "src" is
+   "source". To have a word said another way, add it there.
+2. **Letter by letter**, for an initialism listed there too, as "API" and "UI"
+   are, and its plural.
+3. **As the lexicon has it.**
+4. **As the plural, tense or possessive** of a word one of those has.
+5. **Letter by letter**, for up to five capitals that are none of those.
+6. **As the words it is made of**: "OpenCode", "worktree".
+7. **Letter by letter**, for what has no vowel, as "tsx".
+8. **As the lexicon says words spelled like it** (`src/letters.ts`). Each run of
+   letters it shares with words in the lexicon says what those letters sound
+   like there, in the accent of that lexicon. Asked for 1000 of the American
+   lexicon's own words, each kept from it with those that begin alike, it says
+   67% with every sound right, its stress aside, and 90% with at most one wrong.
+
+"The", "a" and "to" are said as they are before the word they come before.
 
 Its audio carries no word timings. So when a person speaks over an utterance,
 the application is told how much of it played, but not which words were
@@ -122,11 +150,10 @@ of the moment it opened (`src/settings.ts`).
 | `model` | `kokoro-v1.0` | The model every worker speaks with, an id in `MODELS`. Another one is got ready as above. |
 | `voice` | `af_heart` | The voice when the caller names none, one of the model's; `''` chooses by language. They are listed American, then British, each female or male. A British voice set here loads the British lexicon at once, so its first utterance does not wait for it. |
 | `speed` | `1` | Kokoro's own pace is 1; from 0.5 to 2, a value outside held to the nearest. |
-| `firstPhraseEarly` | `true` | The first phrase early, above. |
 | `threads` | `0` | The threads Kokoro renders with; 0 is one fewer than the worker's cores, at most 4. A change loads Kokoro again with them. |
 
 A value missing, of the wrong type or out of range is its default or its
-nearest allowed value.
+nearest allowed value, and one that is no setting is passed over.
 
 Under the models, the view shows how far each worker has got with the one it
 has, as its engine writes it in its activity: "Downloading Kokoro v1.0 to this
@@ -147,7 +174,7 @@ ready (preparing, downloading, loading, ready, failed), switching to another
 model and the files removed after it (switching, freed), each change of the
 settings, and for each utterance, under its own five-character id, its
 opening (voice, model, speed), the text written (many small writes within 100 ms
-of each other are one event), each piece queued, its render (how long, the
+of each other are one event), each piece queued, with the sounds it is said as, its render (how long, the
 seconds of audio, the real-time factor), the audio published, how long after
 the utterance's first text its first audio came, any underrun (a piece that
 was waiting but was not rendered before the audio before it would have run
@@ -183,7 +210,7 @@ checkout's Playwright, and bundles it the way the Host does. With
 `VIEW_SHOTS=<directory>`, the view tests keep screenshots there.
 
 ```
-node scripts/try.ts <directory> [--model <id>] ... [--voice <id>] [--speed <n>] [--early | --no-early] [--threads <n>] [--activity] [sentence ...]
+node scripts/try.ts <directory> [--model <id>] ... [--voice <id>] [--speed <n>] [--threads <n>] [--activity] [sentence ...]
 ```
 
 This tries Kokoro for real on this machine, exactly as a worker runs it. It

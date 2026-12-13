@@ -10,7 +10,10 @@ import { kokoro } from '../src/synthesizer.ts';
 import { V1_0, V1_1, type Voices } from '../src/voices.ts';
 import { contextOf, eventually, harness, type Harness, remoteOf } from './harness.ts';
 
-const LEXICON = ['hello h ə l ˈ O', 'there ð ˈ ɛ ɹ', 'how h ˈ W', 'are ˈ ɑ ɹ', 'you j u', 'it ɪ t', 'costs k ˈ ɔ s t s', 'five f ˈ I v', 'dollars d ˈ ɑ l ə ɹ z', 'one w ʌ n', 'two t u', 'three θ ɹ i'].join('\n');
+const LEXICON = ['hello h ə l ˈ O', 'there ð ˈ ɛ ɹ', 'how h ˈ W', 'are ˈ ɑ ɹ', 'you j u', 'it ɪ t', 'costs k ˈ ɔ s t s', 'five f ˈ I v', 'dollars d ˈ ɑ l ə ɹ z', 'one w ʌ n', 'two t u', 'three θ ɹ i', 'and æ n d', 'fifty f ˈ ɪ f t i', 'cents s ˈ ɛ n t s', 'dr d ˈ ɑ k t ə ɹ'].join('\n');
+// What Kokoro is told to say for a few of them.
+const HELLO_THERE = 'həlˈO ðˈɛɹ.';
+const HOW_ARE_YOU = 'hˈW ˈɑɹ ju?';
 // The three models, each served whole from a path of its own: the two of v1.0
 // differ in their weights alone, and v1.1 shares their lexicons.
 const served: { remote: Remote; bytes: Uint8Array }[] = [];
@@ -32,7 +35,9 @@ const HERE = [FULL, INT8, LATER];
 
 const placed = (h: Harness, model: Model, name: string): string => join(h.directories.placed, model.id, name);
 const activityOf = (h: Harness): ActivityRecord | undefined => h.store.values.get('activity/worker-1') as ActivityRecord | undefined;
-const configOf = (config: object | undefined) => (config as { model: { numThreads: number; kokoro: { model: string; voices: string; tokens: string; lexicon: string } } }).model;
+const configOf = (config: object | undefined) => (config as { model: { numThreads: number; kokoro: { model: string; voices: string; tokens: string } } }).model;
+// The lexicons it has loaded, in order.
+const lexicons = (h: Harness): string[] => (activityOf(h)?.events ?? []).filter((event) => event.kind === 'ready' && event.detail.includes('lexicon')).map((event) => event.detail.replace(' loaded', ''));
 const save = (h: Harness, value: Record<string, unknown>) => h.store.putJson({ key: 'settings/speech', value });
 
 async function readied(engine: SpeechSynthesizerImplementation): Promise<void> {
@@ -67,38 +72,105 @@ test('Kokoro offers its 28 English voices, Heart first, each with its accent', a
   assert.deepEqual(voices.find((voice) => voice.id === 'bm_george'), { id: 'bm_george', title: 'George', languages: ['en-GB'] });
 });
 
-test('each whole sentence is spoken as it is written, in words the lexicon knows, and end speaks the rest and answers once it is all published', async () => {
+test('each whole sentence is spoken as it is written, as the sounds of its words, and end speaks the rest and answers once it is all published', async () => {
   const h = harness();
   const audio: Uint8Array[] = [];
   const stream = await opened(await ready(h), audio);
   assert.equal(stream.sampleRate, 24000);
   assert.equal(await stream.write('Hello there. How are'), undefined);
   await eventually('the first sentence spoken', () => h.sherpa.spoken.length === 1);
-  assert.deepEqual(h.sherpa.spoken, ['Hello there.']);
+  assert.deepEqual(h.sherpa.spoken, [HELLO_THERE]);
   await stream.write(' you? It costs $5');
   assert.equal(await stream.end(), undefined);
-  assert.deepEqual(h.sherpa.spoken, ['Hello there.', 'How are you?', 'It costs five dollars']);
-  assert.equal(bytesOf(audio), h.sherpa.spoken.reduce((sum, text) => sum + text.length * 24 * 2, 0));
-  assert.deepEqual(configOf(h.sherpa.ttsConfigs[0]).kokoro, { model: placed(h, FULL, 'model.onnx'), voices: placed(h, FULL, 'voices.bin'), tokens: placed(h, FULL, 'tokens.txt'), lexicon: placed(h, FULL, 'lexicon-us-en.txt') });
+  assert.deepEqual(h.sherpa.spoken, [HELLO_THERE, HOW_ARE_YOU, 'ɪt kˈɔsts fˈIv dˈɑləɹz']);
+  assert.equal(bytesOf(audio), h.sherpa.spoken.reduce((sum, sounds) => sum + sounds.length * 24 * 2, 0));
+  assert.deepEqual(configOf(h.sherpa.ttsConfigs[0]).kokoro, { model: placed(h, FULL, 'model.onnx'), voices: placed(h, FULL, 'voices.bin'), tokens: placed(h, FULL, 'tokens.txt') });
 });
 
-test('a British voice speaks through the British lexicon, loaded the first time it is asked for, and with the voice set to choose by language Emma speaks British English', async () => {
+test('a sentence is spoken whole: a comma, a dash, a semicolon or a colon stays in it as a pause and never cuts it', async () => {
+  const h = harness();
+  const stream = await opened(await ready(h), []);
+  for (const word of 'Hello there, you — and you; one: two, three, four... how are you? '.split(/(?<= )/)) await stream.write(word);
+  await stream.end();
+  assert.equal(h.sherpa.spoken.length, 1);
+  assert.match(h.sherpa.spoken[0] ?? '', /^həlˈO ðˈɛɹ, ju — ænd ju; wʌn: tu, θɹi, .*… hˈW ˈɑɹ ju\?$/);
+});
+
+test('a sentence that has ended is spoken when no more text comes, and one that has not waits for it', async () => {
+  const h = harness();
+  const stream = await opened(await ready(h), []);
+  await stream.write('Hello there. How are');
+  await stream.write(' you?');
+  assert.equal(h.sherpa.spoken.length, 1, 'more may come');
+  await eventually('the last sentence spoken with nothing after it', () => h.sherpa.spoken.length === 2);
+  assert.deepEqual(h.sherpa.spoken, [HELLO_THERE, HOW_ARE_YOU]);
+
+  await stream.write('It costs $5.');
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  await stream.write('50 there.');
+  await eventually('the amount spoken whole', () => h.sherpa.spoken.length === 3);
+  assert.equal(h.sherpa.spoken[2], 'ɪt kˈɔsts fˈIv dˈɑləɹz ænd fˈɪfti sˈɛnts ðˈɛɹ.');
+
+  for (const unended of ['Hello there, ', '3.', 'Dr.']) {
+    await stream.write(unended);
+    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    assert.equal(h.sherpa.spoken.length, 3, `${unended} does not end a sentence`);
+    await stream.write('\n');
+    await eventually('the line spoken', () => h.sherpa.spoken.length === 4);
+    h.sherpa.spoken.pop();
+  }
+  await stream.cancel();
+});
+
+test('flush speaks all that is held at once and answers without waiting for its audio, and what is written after it is spoken too', async () => {
+  const h = harness();
+  h.sherpa.renderMs = 200;
+  const audio: Uint8Array[] = [];
+  const stream = await opened(await ready(h), audio);
+  await stream.write('Hello there. How are');
+  assert.equal(await stream.flush(), undefined);
+  assert.deepEqual([audio.length, h.sherpa.spoken.length <= 1], [0, true]);
+  await stream.write(' you?');
+  await stream.end();
+  assert.deepEqual(h.sherpa.spoken, [HELLO_THERE, 'hˈW ˈɑɹ', 'ju?']);
+  assert.equal(audio.length, 3);
+});
+
+test('text that runs on without an end is spoken once it has more sounds than Kokoro takes at once, cut between words', async () => {
+  const h = harness();
+  const stream = await opened(await ready(h), []);
+  const words = 'hello there how are you '.repeat(40);
+  for (const word of words.split(/(?<= )/)) await stream.write(word);
+  await eventually('some of it spoken before it ends', () => h.sherpa.spoken.length > 0);
+  await stream.write('and you. Hello there. ');
+  await stream.write(`${words.trim()}. `);
+  await stream.end();
+  const { spoken } = h.sherpa;
+  assert.ok(spoken.every((sounds) => sounds.length <= 400), spoken.map((sounds) => sounds.length).join());
+  const said = 'həlˈO ðˈɛɹ hˈW ˈɑɹ ju '.repeat(40);
+  assert.equal(spoken.join(' '), `${said}ænd ju. ${HELLO_THERE} ${said.trim()}.`);
+  assert.ok(spoken[0] !== undefined && spoken[0].length > 350, 'it is cut no sooner than it has to be');
+  assert.ok(spoken.slice(spoken.indexOf(HELLO_THERE) + 1).every((sounds) => sounds.length > 250), 'a long sentence is cut evenly, leaving no scrap');
+});
+
+test('a British voice speaks through the British lexicon, loaded the first time it is asked for beside the same model, and with the voice set to choose by language Emma speaks British English', async () => {
   const h = harness();
   const engine = await ready(h);
   await opened(engine, [], null, 'en-GB');
-  assert.equal(h.sherpa.ttsConfigs.length, 1, 'Heart, the default voice, speaks British English through the American lexicon');
+  await eventually('the American lexicon alone loaded', () => lexicons(h).length === 1);
+  assert.deepEqual(lexicons(h), ['The American lexicon'], 'Heart, the default voice, speaks British English through the American lexicon');
   await h.store.putJson({ key: 'settings/speech', value: { voice: '' } });
   await eventually('the settings followed', () => h.store.writes.some((write) => write.key === 'activity/worker-1' && JSON.stringify(write.value).includes('voice by language')));
   const audio: Uint8Array[] = [];
   const stream = await opened(engine, audio, null, 'en-GB');
   await stream.write('One two three.');
   await stream.end();
-  assert.equal(h.sherpa.ttsConfigs.length, 2);
-  assert.equal(configOf(h.sherpa.ttsConfigs[1]).kokoro.lexicon, placed(h, FULL, 'lexicon-gb-en.txt'));
+  await eventually('the British lexicon loaded', () => lexicons(h).length === 2);
   assert.equal(h.sherpa.requests.at(-1)?.sid, 21);
   assert.ok(bytesOf(audio) > 0);
   await opened(engine, [], 'bm_george');
-  assert.equal(h.sherpa.ttsConfigs.length, 2);
+  assert.deepEqual(lexicons(h), ['The American lexicon', 'The British lexicon']);
+  assert.equal(h.sherpa.ttsConfigs.length, 1);
 });
 
 test('the settings in the store are read at mount: the voice, the speed and the threads Kokoro loads with, and a voice the caller names still wins', async () => {
@@ -109,7 +181,7 @@ test('the settings in the store are read at mount: the voice, the speed and the 
   const stream = await opened(engine, []);
   await stream.write('Hello there, how are you?');
   await stream.end();
-  assert.deepEqual(h.sherpa.requests, [{ text: 'Hello there, how are you?', sid: 11, speed: 1.26 }]);
+  assert.deepEqual(h.sherpa.requests, [{ sounds: 'həlˈO ðˈɛɹ, hˈW ˈɑɹ ju?', sid: 11, speed: 1.26 }]);
   const named = await opened(engine, [], 'af_bella');
   await named.write('Hello there.');
   await named.end();
@@ -120,31 +192,15 @@ test('a change to the settings applies to the next utterance, and a change of th
   const h = harness();
   const engine = await ready(h);
   const before = await opened(engine, []);
-  await h.store.putJson({ key: 'settings/speech', value: { voice: 'bf_alice', speed: 0.8, firstPhraseEarly: true, threads: 3 } });
+  await h.store.putJson({ key: 'settings/speech', value: { voice: 'bf_alice', speed: 0.8, threads: 3 } });
   await eventually('Kokoro loaded again on 3 threads', () => h.sherpa.ttsConfigs.some((config) => configOf(config).numThreads === 3));
   await before.write('Hello there.');
   await before.end();
-  assert.deepEqual(h.sherpa.requests.at(-1), { text: 'Hello there.', sid: 3, speed: 1 });
+  assert.deepEqual(h.sherpa.requests.at(-1), { sounds: HELLO_THERE, sid: 3, speed: 1 });
   const after = await opened(engine, []);
   await after.write('Hello there.');
   await after.end();
-  assert.deepEqual(h.sherpa.requests.at(-1), { text: 'Hello there.', sid: 20, speed: 0.8 });
-});
-
-test('with the first phrase early, the first piece is cut at its first comma and the rest are whole sentences; without, the first is whole too', async () => {
-  const text = 'Hello there you, it costs five dollars, one two three. How are you, there? ';
-  const early = harness();
-  const one = await opened(await ready(early), []);
-  await one.write(text);
-  await one.end();
-  assert.deepEqual(early.sherpa.spoken, ['Hello there you,', 'it costs five dollars, one two three.', 'How are you, there?']);
-
-  const whole = harness();
-  await whole.store.putJson({ key: 'settings/speech', value: { firstPhraseEarly: false } });
-  const two = await opened(await ready(whole), []);
-  await two.write(text);
-  await two.end();
-  assert.deepEqual(whole.sherpa.spoken, ['Hello there you, it costs five dollars, one two three.', 'How are you, there?']);
+  assert.deepEqual(h.sherpa.requests.at(-1), { sounds: HELLO_THERE, sid: 20, speed: 0.8 });
 });
 
 test('cancel stops at once: the sentences still waiting are not spoken', async () => {
@@ -191,7 +247,7 @@ test('what Kokoro does is recorded with its timings and written to the store for
   assert.equal(record.workerName, 'Test worker');
   assert.equal(record.voice, 'af_heart');
   const engineWide = record.events.filter((event) => event.stream === '').map((event) => event.kind);
-  assert.deepEqual(engineWide, ['preparing', 'downloading', 'loading', 'ready']);
+  assert.deepEqual(engineWide, ['preparing', 'downloading', 'loading', 'loading', 'ready', 'ready']);
   assert.match(record.events[1]?.detail ?? '', /^Full: 0 of 0 MB$/);
   assert.equal(record.model, 'kokoro-v1.0');
   assert.equal(record.readiness, null, 'taken off its worker, it is neither ready nor getting so');
@@ -200,7 +256,7 @@ test('what Kokoro does is recorded with its timings and written to the store for
   assert.ok(spoken.every((event) => event.stream === spoken[0]?.stream));
   const kinds = spoken.map((event) => event.kind);
   assert.deepEqual(kinds.slice(0, 2), ['opened', 'text']);
-  assert.equal(spoken[0]?.detail, 'Heart (af_heart), Full, speed 1, first phrase early');
+  assert.equal(spoken[0]?.detail, 'Heart (af_heart), Full, speed 1');
   assert.equal(spoken[1]?.detail, '26 chars in 2 writes');
   assert.equal(kinds.filter((kind) => kind === 'queued').length, 3);
   assert.equal(kinds.filter((kind) => kind === 'rendered').length, 3);
@@ -211,11 +267,11 @@ test('what Kokoro does is recorded with its timings and written to the store for
   assert.equal(first.detail, `first audio after ${first.ms} ms`);
   const rendered = spoken.find((event) => event.kind === 'rendered');
   assert.match(rendered?.detail ?? '', /^piece 1: 0\.01 s of audio, real-time factor \d+\.\d\d$/);
-  assert.equal(rendered?.audioMs, 12);
-  const published = spoken.filter((event) => event.kind === 'published');
-  assert.deepEqual(published.map((event) => event.audioMs), [6, 6, 6, 6, 11, 11]);
+  assert.equal(rendered?.audioMs, 11);
+  assert.deepEqual(spoken.filter((event) => event.kind === 'queued').map((event) => event.detail), [`piece 1: "Hello there.", said ${HELLO_THERE}`, `piece 2: "How are you?", said ${HOW_ARE_YOU}`, 'piece 3: "It costs five dollars.", said ɪt kˈɔsts fˈIv dˈɑləɹz.']);
+  assert.deepEqual(spoken.filter((event) => event.kind === 'published').map((event) => event.audioMs), [11, 11, 23]);
   assert.ok(kinds.includes('underrun'), 'each piece took longer to render than the audio before it lasted');
-  assert.match(spoken.at(-1)?.detail ?? '', /^3 pieces, 0\.05 s of audio$/);
+  assert.match(spoken.at(-1)?.detail ?? '', /^3 pieces, 0\.04 s of audio$/);
 
   await h.store.delete('activity/worker-1');
   const again = harness();
@@ -229,19 +285,18 @@ test('what Kokoro does is recorded with its timings and written to the store for
 });
 
 test('a British voice in the settings loads the British lexicon as Kokoro gets ready, and so does changing to one, before it first speaks', async () => {
-  const lexicons = (h: Harness): string[] => h.sherpa.ttsConfigs.map((config) => configOf(config).kokoro.lexicon.replace(`${h.directories.placed}/${FULL.id}/`, ''));
   const british = harness();
   await british.store.putJson({ key: 'settings/speech', value: { voice: 'bf_lily' } });
   await ready(british);
-  await eventually('the British lexicon loaded', () => lexicons(british).length === 2);
-  assert.deepEqual(lexicons(british), ['lexicon-us-en.txt', 'lexicon-gb-en.txt']);
+  await eventually('the British lexicon loaded', () => lexicons(british).includes('The British lexicon'));
 
   const changing = harness();
   await ready(changing);
-  assert.deepEqual(lexicons(changing), ['lexicon-us-en.txt']);
+  await eventually('the American lexicon loaded', () => lexicons(changing).length === 1);
+  assert.deepEqual(lexicons(changing), ['The American lexicon']);
   await changing.store.putJson({ key: 'settings/speech', value: { voice: 'bm_lewis' } });
   await eventually('the British lexicon loaded', () => lexicons(changing).length === 2);
-  assert.deepEqual(lexicons(changing), ['lexicon-us-en.txt', 'lexicon-gb-en.txt']);
+  assert.equal(changing.sherpa.ttsConfigs.length, 1, 'the model is not loaded again for it');
 });
 
 test('choosing another model gets it ready, saying what it downloads, while an utterance already open goes on, and removes the old one\'s files only once it is ready', async () => {

@@ -12,8 +12,6 @@
 //                    changing the setting would
 //   --voice <id>     the settings' voice, spoken when the caller names none
 //   --speed <n>      the settings' speed, from 0.5 to 2
-//   --early          the first phrase cut early, as by default
-//   --no-early       the first piece a whole sentence
 //   --threads <n>    the threads Kokoro renders with; 0 chooses
 //   --activity       prints what the engine recorded for the activity panel
 //
@@ -47,8 +45,6 @@ for (let index = 0; index < argv.length; index += 1) {
   else if (arg === '--voice') options.voice = argv[++index] ?? '';
   else if (arg === '--speed') options.speed = Number(argv[++index]);
   else if (arg === '--threads') options.threads = Number(argv[++index]);
-  else if (arg === '--early') options.firstPhraseEarly = true;
-  else if (arg === '--no-early') options.firstPhraseEarly = false;
   else if (arg === '--activity') printActivity = true;
   else if (arg.startsWith('--')) {
     console.error(`unknown option ${arg}`);
@@ -59,7 +55,7 @@ if (models.length === 0) models.push(DEFAULT_MODEL);
 const [directory, ...asked] = given;
 if (!directory || !models.every((id) => MODELS.some((model) => model.id === id))) {
   console.error(`models: ${MODELS.map(({ id }) => id).join(', ')}`);
-  console.error('usage: node scripts/try.ts <directory> [--model <id>] ... [--voice <id>] [--speed <n>] [--early | --no-early] [--threads <n>] [--activity] [sentence ...]');
+  console.error('usage: node scripts/try.ts <directory> [--model <id>] ... [--voice <id>] [--speed <n>] [--threads <n>] [--activity] [sentence ...]');
   process.exit(2);
 }
 const sentences = asked.length > 0 ? asked : SENTENCES;
@@ -126,7 +122,7 @@ for (const [turn, id] of models.entries()) {
   const from = Date.now();
   if (turn > 0) await store.putJson({ key: SETTINGS_KEY, value: { ...options, model: id } });
   const settings = settingsOf({ ...options, model: id });
-  say(`settings: model ${model.title}, voice ${settings.voice === '' ? 'by language' : settings.voice}, speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}, threads ${settings.threads === 0 ? 'automatic' : settings.threads}`);
+  say(`settings: model ${model.title}, voice ${settings.voice === '' ? 'by language' : settings.voice}, speed ${settings.speed}, threads ${settings.threads === 0 ? 'automatic' : settings.threads}`);
   await readied(id);
   const loaded = recorded()?.events.filter((event) => event.kind === 'ready' && event.at >= from).at(-1);
   say(`${loaded?.detail ?? `${model.title} is ready`}, in ${loaded?.ms ?? '?'} ms; this process holds ${megabytes(process.memoryUsage().rss)} MB`);

@@ -2,8 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cardinal, ordinal, speakable, year } from '../src/speakable.ts';
 
-const LEXICON = new Set(['it', 'costs', 'dollars', 'in', 'says', 'frontier', 'engineer', 'the', 'build', 'took', 'on', 'git', 'hub', 'version', 'is', 'out', 'see', 'for', 'more', 'state', 'of', 'art', 'pages', 'cafe', "don't", 'call', 'me', 'at', 'and', 'we', 'grew', 'from', 'to', 'people', 'by', 'deck', 'rows', "worker's", 'run', 'runs', 'a', 'minus', "o'clock", 'node', 'degree', 'celsius', 'version', 'nine', 'thirty', 'oh', 'five', 'eleven']);
-const known = (word: string): boolean => LEXICON.has(word);
+const says = (text: string, said: string): void => assert.equal(speakable(text), said);
 
 test('numbers are said as words: cardinals, years, ordinals and decades', () => {
   assert.equal(cardinal(0), 'zero');
@@ -21,20 +20,42 @@ test('numbers are said as words: cardinals, years, ordinals and decades', () => 
   assert.equal(ordinal(100), 'one hundredth');
 });
 
-test('text is said in words the lexicon knows: money, percentages, versions, ranges, years and amounts', () => {
-  assert.equal(speakable('It costs $42.50 in 2026, says Frontierengineer.', known), 'It costs forty two dollars and fifty cents in twenty twenty six, says frontier engineer.');
-  assert.equal(speakable('The build took 99.5% on 3 of 4 rows.', known), 'The build took ninety nine point five percent on three of four rows.');
-  assert.equal(speakable('Version 2.0.3 is out.', known), 'Version two point zero point three is out.');
-  assert.equal(speakable('We grew from 1,200 to 15,000 people in the 1990s, by 3-5 the 21st.', known), 'We grew from one thousand two hundred to fifteen thousand people in the nineteen nineties, by three to five the twenty first.');
-  assert.equal(speakable('It costs $1 and -4 dollars, call 007.', known), 'It costs one dollar and minus four dollars, call zero zero seven.');
-  assert.equal(speakable('Run it at 9:30, 9:05 and 11:00 on node-7, version v2.0, at 10°C.', known), "Run it at nine thirty, nine oh five and eleven o'clock on node seven, version version two point zero, at ten degree Celsius.");
+test('money, percentages, versions, ranges, years, dates, times and amounts are said as words', () => {
+  says('It costs $42.50 in 2026, says Frontierengineer.', 'It costs forty two dollars and fifty cents in twenty twenty six, says Frontierengineer.');
+  says('The build took 99.5% on 3 of 4 rows.', 'The build took ninety nine point five percent on three of four rows.');
+  says('Version 2.0.3 is out, and version v2.1.', 'Version two point zero point three is out, and version two point one.');
+  says('We grew from 1,200 to 15,000 people in the 1990s, by 3-5 the 21st.', 'We grew from one thousand two hundred to fifteen thousand people in the nineteen nineties, by three to five the twenty first.');
+  says('It costs $1 and -4 dollars, call 007.', 'It costs one dollar and minus four dollars, call zero zero seven.');
+  says('Run it at 9:30, 9:05am and 11:00 on node-7, at 10°C.', "Run it at nine thirty, nine oh five A M and eleven o'clock on node seven, at ten degrees Celsius.");
+  says('On 2026-12-13 it had $5M, 200K users and 7B weights.', 'On December thirteenth, twenty twenty six it had five million dollars, two hundred thousand users and seven billion weights.');
 });
 
-test('a word the lexicon does not know is split into words it does, spelled when it is an acronym or unsplittable, and a link is a link', () => {
-  assert.equal(speakable('GitHub Pages is state-of-the-art.', known), 'Git Hub Pages is state of the art.');
-  assert.equal(speakable('The API is on the CPU.', known), 'The a p i is on the c p u.');
-  assert.equal(speakable("See https://example.com/a?b=c for more, don't call me at Café.", known), "See a link for more, don't call me at Cafe.");
-  assert.equal(speakable("The worker's deck runs zxq.", known), "The worker's deck runs z x q.");
-  assert.equal(speakable("The deck's build is the node's, the rows' and the run's.", known), 'The deck build is the node, the rows and the runs.');
-  assert.equal(speakable('**The** `build` & run 🚀 # deck', known), 'The build and run deck');
+test('a unit after a number is said whole, of one or of more, and a decade is no length of time', () => {
+  says('It took 300 ms, 1 s, 5s and 0.1 s.', 'It took three hundred milliseconds, one second, five seconds and zero point one seconds.');
+  says('2.6GB at 24 kHz, 12px', 'two point six gigabytes at twenty four kilohertz, twelve pixels');
+  says("In the 80s, or the '90s, with a 30s limit", "In the eighties, or the ' nineties, with a thirty seconds limit");
+});
+
+test('a number within a name is said, where Kokoro would leave it out', () => {
+  says('int8, fp32, utf-8, 3D, 10x and k8s', 'int eight, fp thirty two, utf eight, three D, ten x and kubernetes');
+  says('Commit 9e6424d1c shipped.', 'Commit nine E six four two four D shipped.');
+});
+
+test('a file, a path and a call are said, the dot in a name as "dot", and a link is a link', () => {
+  says('Open src/speakable.ts, package.json and .env.', 'Open src speakable dot ts, package dot json and dot env.');
+  says("See https://example.com/a?b=c, or www.x.org. Don't call me at Café.", "See a link, or a link. Don't call me at Cafe.");
+  says('Call store.getJson() -> it answers.', 'Call store dot getJson to it answers.');
+  says('It is done.Then we go.', 'It is done. Then we go.');
+});
+
+test('an abbreviation is said as what it is short for, its dot no end of a sentence', () => {
+  says('Dr. Smith, e.g. No. 5 vs. St. John, i.e. fig. 3, etc. and more.', 'Dr Smith, for example number five vs Saint John, that is figure three, etc and more.');
+  says('The U.S. budget of the U.S.', 'The US budget of the US.');
+});
+
+test('the marks Kokoro makes a pause or a tune of stay, a dash as one, and Markdown and symbols go', () => {
+  says('Well — it works -- "really" (yes); so: go…', 'Well — it works — "really" (yes); so: go…');
+  says('state-of-the-art - and - more', 'state of the art — and — more');
+  says('**The** `build` & run 🚀 # deck', 'The build and run deck');
+  says('- item one\n* item two', 'item one item two');
 });

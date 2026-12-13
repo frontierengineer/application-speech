@@ -1,10 +1,9 @@
 {
   "en": {
     "info.clear": "Forgets what Kokoro recorded on {worker}; what it does next shows here again.",
-    "info.early": "Cuts the first piece of each utterance at its first comma, or after six words of a long sentence, so speech starts sooner.",
     "info.log": "What Kokoro did on each worker, newest at the bottom: each step timed from the start of its utterance, slow ones marked.",
     "info.model": "Speaks with {model} on every worker once you save; a worker that does not have it downloads it.",
-    "info.restore": "Saves the settings Speech starts with: Kokoro v1.0, Heart, Kokoro's own pace, the first phrase early, threads chosen for the worker.",
+    "info.restore": "Saves the settings Speech starts with: Kokoro v1.0, Heart, Kokoro's own pace, threads chosen for the worker.",
     "info.sample": "Speaks the sample's text in the chosen voice through the main speech synthesizer, with the saved model and speed.",
     "info.sample_stop": "Stops the sample at once.",
     "info.sample_text": "What the sample says, exactly as you write it; kept on this surface alone, never among the settings.",
@@ -56,8 +55,6 @@
     "settings.american": "American English",
     "settings.british": "British English",
     "settings.default_mark": "(default)",
-    "settings.early": "Start speaking at the first phrase",
-    "settings.early_hint": "The first piece of each utterance is cut at its first comma, or after six words of a long sentence, so its audio starts sooner; the rest is spoken a whole sentence at a time.",
     "settings.heading": "Speech",
     "settings.lead": "How Kokoro speaks on every worker it is placed on. Each utterance speaks with the settings saved when it began.",
     "settings.model": "Model",

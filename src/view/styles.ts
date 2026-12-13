@@ -20,8 +20,7 @@ html, body { block-size: 100%; margin: 0; }
 .settings .readiness li[data-ready="false"] { color: var(--frontier-color-text); }
 .settings .speed { display: grid; gap: var(--frontier-space-1); }
 .settings .speed-head { display: flex; justify-content: space-between; align-items: baseline; }
-.settings label > small, .settings .check > small { display: block; font-weight: 400; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
-.settings .check { display: grid; gap: var(--frontier-space-1); }
+.settings label > small { display: block; font-weight: 400; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 .settings input[type="number"] { max-inline-size: 8rem; }
 .settings .buttons { display: flex; flex-wrap: wrap; gap: var(--frontier-space-2); }
 .settings .status:empty, .settings .sample-status:empty { display: none; }

@@ -103,7 +103,7 @@ const ACTIVITY = {
       event(BEGAN, '', 'preparing', 'Getting Kokoro ready on this worker.'),
       event(BEGAN + 10, '', 'loading', 'Kokoro with the American lexicon, on 4 threads'),
       event(BEGAN + 4200, '', 'ready', 'Kokoro loaded with the American lexicon, on 4 threads', { ms: 4190 }),
-      event(BEGAN + 5000, 'k3x9a', 'opened', 'Heart (af_heart), speed 1.26, first phrase early'),
+      event(BEGAN + 5000, 'k3x9a', 'opened', 'Heart (af_heart), speed 1.26'),
       event(BEGAN + 5001, 'k3x9a', 'text', '148 chars in 31 writes', { ms: 90 }),
       event(BEGAN + 5002, 'k3x9a', 'queued', 'piece 1: "Good morning, everyone"'),
       event(BEGAN + 5003, 'k3x9a', 'rendering', 'piece 1'),
@@ -122,7 +122,7 @@ const ACTIVITY = {
   'activity/worker-2': {
     workerId: 'worker-2', workerName: 'Studio', model: 'kokoro-v1.0', readiness: { ready: false, reason: 'Downloading Kokoro v1.0 to this worker: 120 of 366 MB.' }, voice: 'bf_emma', updatedAt: BEGAN + 2000,
     events: [
-      event(BEGAN + 1000, 'p0q1r', 'opened', 'Emma (bf_emma), speed 1, first phrase early'),
+      event(BEGAN + 1000, 'p0q1r', 'opened', 'Emma (bf_emma), speed 1'),
       event(BEGAN + 1001, 'p0q1r', 'text', '40 chars'),
       event(BEGAN + 1250, 'p0q1r', 'rendered', 'piece 1: 2.00 s of audio, real-time factor 0.12', { ms: 240, audioMs: 2000 }),
       event(BEGAN + 1251, 'p0q1r', 'first-audio', 'first audio after 250 ms', { ms: 250 }),

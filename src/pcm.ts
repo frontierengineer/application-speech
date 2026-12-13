@@ -10,3 +10,19 @@ export function pcmOf(samples: Float32Array): Uint8Array {
   }
   return audio;
 }
+
+// Kokoro leaves about a third of a second of silence before a sentence and
+// half a second after it. This much is kept, so sentences follow one another
+// as in speech, and the first is heard sooner.
+const BEFORE_SECONDS = 0.1;
+const AFTER_SECONDS = 0.25;
+const SILENCE = 0.01;
+
+export function trimmed(samples: Float32Array, rate: number): Float32Array {
+  const silent = (index: number): boolean => Math.abs(samples[index] ?? 0) <= SILENCE;
+  let first = 0;
+  while (first < samples.length && silent(first)) first += 1;
+  let last = samples.length - 1;
+  while (last > first && silent(last)) last -= 1;
+  return first === samples.length ? samples.subarray(0, 0) : samples.subarray(Math.max(0, first - Math.round(BEFORE_SECONDS * rate)), last + 1 + Math.round(AFTER_SECONDS * rate));
+}
