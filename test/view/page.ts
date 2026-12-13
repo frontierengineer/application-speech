@@ -116,7 +116,7 @@ const ACTIVITY = {
       event(BEGAN + 7601, 'k3x9a', 'underrun', 'piece 2 was ready 450 ms after the audio before it would have run out', { ms: 450 }),
       event(BEGAN + 7601, 'k3x9a', 'published', 'piece 2: 2900 ms of audio, 139200 bytes', { audioMs: 2900 }),
       event(BEGAN + 7602, 'k3x9a', 'end', 'nothing held'),
-      event(BEGAN + 7700, 'k3x9a', 'ended', '2 pieces, 4.10 s of audio', { ms: 2700, audioMs: 4100 }),
+      event(BEGAN + 7700, 'k3x9a', 'ended', '2 of 2 pieces spoken, 4.10 s of audio', { ms: 2700, audioMs: 4100 }),
     ],
   },
   'activity/worker-2': {

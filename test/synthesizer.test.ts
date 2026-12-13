@@ -215,6 +215,49 @@ test('cancel stops at once: the sentences still waiting are not spoken', async (
   assert.equal(h.sherpa.spoken.length, spoken);
 });
 
+test('an utterance cancelled while its end waits for audio says once how many pieces were spoken, and a text still held is named', async () => {
+  const h = harness();
+  const engine = await ready(h);
+  h.sherpa.renderMs = 40;
+  const audio: Uint8Array[] = [];
+  const stream = await opened(engine, audio);
+  await stream.write('One. Two. Three. Hello. There. ');
+  const end = stream.end();
+  await eventually('two pieces spoken and the third rendering', () => audio.length === 2 && h.sherpa.spoken.length === 3);
+  const cancel = stream.cancel();
+  await stream.write('One. Two. ');
+  await stream.flush();
+  await Promise.all([end, cancel, stream.end(), stream.cancel()]);
+  const holding = await opened(engine, []);
+  await holding.write('Hello there. How are ');
+  await holding.cancel();
+  await engine.dispose?.();
+  assert.equal(audio.length, 2);
+  const events = (h.store.values.get('activity/worker-1') as ActivityRecord).events.filter((event) => event.stream !== '');
+  const [first, second] = [...new Set(events.map((event) => event.stream))].map((id) => events.filter((event) => event.stream === id));
+  const told = (of: typeof events | undefined, kind: string) => of?.filter((event) => event.kind === kind).map((event) => event.detail.replace(/[\d.]+ s of/, 'N s of'));
+  assert.deepEqual(told(first, 'cancel'), ['3 of 5 pieces not spoken, nothing held']);
+  assert.deepEqual(told(first, 'ended'), ['2 of 5 pieces spoken, N s of audio, cancelled']);
+  assert.equal(told(first, 'queued')?.length, 5, 'what is written after a cancel is not spoken');
+  assert.deepEqual(told(second, 'cancel'), ['1 of 1 pieces not spoken, "How are" held']);
+  assert.deepEqual(told(second, 'ended'), ['0 of 1 pieces spoken, N s of audio, cancelled']);
+});
+
+test('an utterance whose audio is not taken says it stopped early, and how many pieces were spoken', async () => {
+  const h = harness();
+  const engine = await ready(h);
+  let given = 0;
+  const stream = await engine.open({ voice: null, language: 'en-US', publish: async () => ((given += 1) < 2 ? { ok: true, value: undefined } : { ok: false, message: 'the caller left', retriable: false }), fail: () => undefined });
+  assert.ok('write' in stream);
+  await stream.write('One. Two. Three. ');
+  await stream.end();
+  await engine.dispose?.();
+  const { events } = h.store.values.get('activity/worker-1') as ActivityRecord;
+  const ended = events.filter((event) => event.kind === 'ended');
+  assert.equal(ended[0]?.audioMs, events.find((event) => event.kind === 'published')?.audioMs, 'audio that was not taken is not counted');
+  assert.deepEqual(ended.map((event) => event.detail.replace(/[\d.]+ s of/, 'N s of')), ['1 of 3 pieces spoken, N s of audio, stopped early']);
+});
+
 test('an unknown voice and another language are refused, naming the field, and until Kokoro is ready it answers Unavailable saying why', async () => {
   const engine = await ready(harness());
   const publish = async () => ({ ok: true as const, value: undefined });
@@ -271,7 +314,7 @@ test('what Kokoro does is recorded with its timings and written to the store for
   assert.deepEqual(spoken.filter((event) => event.kind === 'queued').map((event) => event.detail), [`piece 1: "Hello there.", said ${HELLO_THERE}`, `piece 2: "How are you?", said ${HOW_ARE_YOU}`, 'piece 3: "It costs five dollars.", said ɪt kˈɔsts fˈIv dˈɑləɹz.']);
   assert.deepEqual(spoken.filter((event) => event.kind === 'published').map((event) => event.audioMs), [11, 11, 23]);
   assert.ok(kinds.includes('underrun'), 'each piece took longer to render than the audio before it lasted');
-  assert.match(spoken.at(-1)?.detail ?? '', /^3 pieces, 0\.04 s of audio$/);
+  assert.match(spoken.at(-1)?.detail ?? '', /^3 of 3 pieces spoken, 0\.04 s of audio$/);
 
   await h.store.delete('activity/worker-1');
   const again = harness();

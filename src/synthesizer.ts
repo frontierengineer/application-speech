@@ -49,9 +49,13 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
   const note = (kind: string, detail: string, extra: { ms?: number; audioMs?: number } = {}): void => void activity.record(stream, kind, detail, extra);
   const openedAt = machine.now();
   let held = '';
+  // Nothing more is spoken: the caller cancelled, or its audio failed.
+  let stopped = false;
   let cancelled = false;
   let stopWaiting: () => void = () => undefined;
   let pieces = 0;
+  let taken = 0;
+  let over = false;
   let firstTextAt: number | null = null;
   let firstAudioAt: number | null = null;
   let audioMs = 0;
@@ -85,22 +89,26 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     const queuedAt = machine.now();
     note('queued', `piece ${piece}: "${shortened(text)}", said ${shortened(sounds)}`);
     spoken.push(speaker.speaking.run(async () => {
-      if (cancelled) return;
+      if (stopped) return;
       const began = machine.now();
       note('rendering', `piece ${piece}${began - queuedAt >= 10 ? `, after waiting ${began - queuedAt} ms for Kokoro` : ''}`);
+      // Rendered to its end even when it is cancelled meanwhile: sherpa-onnx
+      // asks whether to go on only once a whole input is rendered.
       const generated = await speaker.tts.generateAsync({ text: '', generationConfig: { sid: voice.sid, speed: settings.speed, silenceScale: 1, phonemeCodepoints: [[...sounds].map((sound) => sound.codePointAt(0) ?? 0)] } });
       const samples = trimmed(generated.samples, generated.sampleRate);
       const renderMs = machine.now() - began;
       const seconds = samples.length / generated.sampleRate;
       note('rendered', `piece ${piece}: ${seconds.toFixed(2)} s of audio${seconds > 0 ? `, real-time factor ${(renderMs / 1000 / seconds).toFixed(2)}` : ''}`, { ms: renderMs, audioMs: seconds * 1000 });
-      if (cancelled || samples.length === 0) return;
-      const taken = await input.publish({ audio: made(samples, generated.sampleRate, piece, queuedAt) });
-      if (taken.ok || cancelled) return;
-      cancelled = true;
-      note('error', `the audio was not taken: ${taken.message}`);
+      if (stopped || samples.length === 0) return;
+      const published = await input.publish({ audio: made(samples, generated.sampleRate, piece, queuedAt) });
+      if (published.ok) taken += 1;
+      else audioMs -= seconds * 1000;
+      if (published.ok || stopped) return;
+      stopped = true;
+      note('error', `the audio was not taken: ${published.message}`);
     }).catch((thrown: unknown) => {
-      if (cancelled) return;
-      cancelled = true;
+      if (stopped) return;
+      stopped = true;
       const message = `Kokoro could not speak: ${messageOf(thrown)}`;
       note('error', message);
       input.fail({ ok: false, message, retriable: true });
@@ -137,9 +145,19 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     say(rest);
   };
 
+  // Once every piece is spoken or dropped. An end() still waiting for its
+  // audio when the utterance is cancelled comes here too.
+  const finished = async (): Promise<void> => {
+    await Promise.all(spoken);
+    if (over) return;
+    over = true;
+    note('ended', `${taken} of ${pieces} pieces spoken, ${(audioMs / 1000).toFixed(2)} s of audio${cancelled ? ', cancelled' : stopped ? ', stopped early' : ''}`, { ms: machine.now() - openedAt, audioMs });
+  };
+
   return {
     sampleRate: speaker.tts.sampleRate,
     async write(text) {
+      if (stopped) return;
       stopWaiting();
       if (firstTextAt === null && text.trim() !== '') firstTextAt = machine.now();
       activity.received(stream, text.length);
@@ -150,22 +168,24 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     // Answers without waiting for the audio, as what is written next, and a
     // cancel, wait for the answer.
     async flush() {
+      if (stopped) return;
       note('flush', holding());
       sayAll();
     },
     async end() {
-      note('end', holding());
-      sayAll();
-      await Promise.all(spoken);
-      note('ended', `${pieces} pieces, ${(audioMs / 1000).toFixed(2)} s of audio${cancelled ? ', stopped early' : ''}`, { ms: machine.now() - openedAt, audioMs });
+      if (!stopped) {
+        note('end', holding());
+        sayAll();
+      }
+      await finished();
     },
     async cancel() {
       stopWaiting();
-      note('cancel', `${held.length} chars held were dropped`);
+      if (!over && !cancelled) note('cancel', `${pieces - taken} of ${pieces} pieces not spoken, ${holding()}`);
+      stopped = true;
       cancelled = true;
       held = '';
-      await Promise.all(spoken);
-      note('ended', `cancelled after ${pieces} pieces, ${(audioMs / 1000).toFixed(2)} s of audio`, { ms: machine.now() - openedAt, audioMs });
+      await finished();
     },
   };
 }

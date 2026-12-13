@@ -82,6 +82,9 @@ list end none.
   since "3." may yet be "3.5", and too short to be heard as a wait.
 - `flush()` speaks all that is held at once, whole or not, and answers without
   waiting for its audio. `end()` does too, and answers once it is all published.
+- `cancel()` drops every sentence still waiting. The one being rendered is
+  rendered to its end and then dropped, and the next utterance waits for it:
+  sherpa-onnx has no way to stop within a sentence.
 - Text that runs on with no sentence's end is spoken once it has more than 400
   sounds, about 70 words, and a sentence longer than that is said in even parts.
   Either is cut between two words. That is the most sherpa-onnx gives the model
@@ -175,12 +178,13 @@ ready (preparing, downloading, loading, ready, failed), switching to another
 model and the files removed after it (switching, freed), each change of the
 settings, and for each utterance, under its own five-character id, its
 opening (voice, model, speed), the text written (many small writes within 100 ms
-of each other are one event), each piece queued, with the sounds it is said as, its render (how long, the
-seconds of audio, the real-time factor), the audio published, how long after
-the utterance's first text its first audio came, any underrun (a piece that
-was waiting but was not rendered before the audio before it would have run
-out, playing from the first audio on), flush, end, cancel, ended, and
-errors. The last 300 events of each worker are kept in memory and written
+of each other are one event), each piece queued, with the sounds it is said as,
+its render (how long, the seconds of audio, the real-time factor), the audio
+published, how long after the utterance's first text its first audio came, any
+underrun (a piece that was waiting but was not rendered before the audio before
+it would have run out, playing from the first audio on), flush, end, cancel (how
+many pieces were not spoken, and the text held), ended, once (how many pieces
+were spoken, of how many), and errors. The last 300 events of each worker are kept in memory and written
 to the store at `activity/<workerId>` as `{ workerId, workerName, model,
 readiness, voice, updatedAt, events }`, where `model` is the id of the model it
 has and `readiness` is `{ ready, reason }`, what its probe says, or null once it
