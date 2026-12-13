@@ -79,6 +79,15 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     else where.setAttribute('data-tone', tone);
   };
 
+  // What could not be read: the settings, until they are, and how far the
+  // workers have got.
+  const unread = { settings: '', readiness: '' };
+  const drawUnread = (about: keyof typeof unread, message: string): void => {
+    unread[about] = message;
+    const told = [unread.settings, unread.readiness].filter((each) => each !== '').join(' ');
+    tell(status, told, told === '' ? null : 'danger');
+  };
+
   // How far each worker's engine has got with the model, as it writes it.
   let workers: ReadonlyMap<string, Worker> | null = null;
   const readinessLine = (record: ActivityRecord): HTMLLIElement => {
@@ -97,7 +106,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     placed.sort((a, b) => a.workerName.localeCompare(b.workerName));
     readiness.replaceChildren(...(placed.length === 0 ? [h('li', {}, t('readiness.none'))] : placed.map(readinessLine)));
   };
-  const records = followRecords(context.store, drawReadiness, (reason) => tell(status, t('readiness.read_failed', { reason }), 'danger'));
+  const records = followRecords(context.store, drawReadiness, (reason) => drawUnread('readiness', t('readiness.read_failed', { reason })));
   const readWorkers = async (): Promise<void> => {
     const listing = await context.workers.list();
     if (!listing.ok) return;
@@ -183,16 +192,19 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     over(t('sample.failed', { reason: ended.message }), 'danger');
   };
 
+  // What came of it is a toast, which a Frontier from before they were there
+  // does not show.
   const save = async (settings: Settings, said: string): Promise<void> => {
     const switched = settings.model !== saved.model;
     const written = await context.store.putJson({ key: SETTINGS_KEY, value: settings });
     if (!written.ok) {
-      tell(status, t('settings.save_failed', { reason: written.message }), 'danger');
+      void context.toasts?.show({ text: t('settings.save_failed', { reason: written.message }), tone: 'danger' });
       return;
     }
     saved = settings;
+    drawUnread('settings', '');
     show(settings);
-    tell(status, `${said} ${switched ? t('settings.saved_model', { model: modelOf(settings.model).title }) : t('settings.saved_next')}`);
+    void context.toasts?.show({ text: `${said} ${switched ? t('settings.saved_model', { model: modelOf(settings.model).title }) : t('settings.saved_next')}`, tone: 'success', priority: 'low' });
     drawReadiness();
     drawSample();
   };
@@ -200,9 +212,10 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
   const load = async (): Promise<void> => {
     const read = await context.store.getJson(SETTINGS_KEY);
     if (!read.ok) {
-      tell(status, t('settings.read_failed', { reason: read.message }), 'danger');
+      drawUnread('settings', t('settings.read_failed', { reason: read.message }));
       return;
     }
+    drawUnread('settings', '');
     const edited = !same(chosen(), saved);
     saved = settingsOf(read.value);
     if (!edited) show(saved);

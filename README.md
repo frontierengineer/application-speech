@@ -163,6 +163,9 @@ Under the models, the view shows how far each worker has got with the one it
 has, as its engine writes it in its activity: "Downloading Kokoro v1.0 to this
 worker: 120 of 326 MB", then that it is ready.
 
+What came of saving the settings is said in a toast. Settings that could not be
+read are said in the view, until they are.
+
 **Play a sample** speaks exactly what the field above it holds, through the
 surface's speech synthesis, which reaches the main synthesizer; while it plays,
 the button stops it. It speaks in the voice chosen in the form, saved or not.

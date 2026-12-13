@@ -1,10 +1,11 @@
-import type { PanelContext, ConfigurationContext, Result, SpeakOptions, StoreChange, UtteranceEvent } from '../../../application';
+import type { PanelContext, ConfigurationContext, Result, SpeakOptions, StoreChange, ToastInput, UtteranceEvent } from '../../../application';
 import { registration } from '../../surface.ts';
 import translations from '../../translations.json' with { type: 'json' };
 
 // Speech's views drawn in a browser on a fake installation: a store in memory, kept on the window with what the
-// sample spoke and this surface's preferences, for a test to read and change. speak answers what `speaking` holds,
-// Unavailable by default; held, an utterance plays until it is cancelled.
+// sample spoke, the toasts shown and this surface's preferences, for a test to read and change. speak answers what
+// `speaking` holds, Unavailable by default; held, an utterance plays until it is cancelled. A read or a write of the
+// store fails with what `refused` says of it.
 interface Fake {
   values: Map<string, unknown>;
   preferences: Map<string, unknown>;
@@ -12,6 +13,8 @@ interface Fake {
   spoken: { options: SpeakOptions; text: string[]; cancelled: boolean }[];
   speaking: Result | null;
   held: boolean;
+  toasts: ToastInput[];
+  refused: { read?: string; write?: string };
   change(key: string, value: unknown): void;
 }
 
@@ -26,6 +29,8 @@ const fake = (): { fake: Fake; context: unknown } => {
     connected: { 'worker-1': true, 'worker-2': true },
     spoken: [],
     held: false,
+    toasts: [],
+    refused: {},
     speaking: { ok: false, unavailable: true, message: 'No speech synthesizer is placed. Place one on a worker in Workers, Speech.' },
     change(key, value) {
       if (value === undefined) state.values.delete(key);
@@ -48,8 +53,9 @@ const fake = (): { fake: Fake; context: unknown } => {
       onChanged: () => ({ unsubscribe() {} }),
     },
     store: {
-      getJson: async (key: string) => ({ ok: true, value: state.values.has(key) ? JSON.parse(JSON.stringify(state.values.get(key))) : null }),
+      getJson: async (key: string) => state.refused.read !== undefined ? { ok: false, message: state.refused.read, retriable: true } : ({ ok: true, value: state.values.has(key) ? JSON.parse(JSON.stringify(state.values.get(key))) : null }),
       putJson: async ({ key, value }: { key: string; value: unknown }) => {
+        if (state.refused.write !== undefined) return { ok: false, message: state.refused.write, retriable: true };
         state.change(key, value);
         return { ok: true, value: undefined };
       },
@@ -62,6 +68,12 @@ const fake = (): { fake: Fake; context: unknown } => {
         const each = { prefix, handler };
         handlers.add(each);
         return { unsubscribe: () => void handlers.delete(each) };
+      },
+    },
+    toasts: {
+      show: async (toast: ToastInput) => {
+        state.toasts.push(toast);
+        return { ok: true, value: undefined };
       },
     },
     speechSynthesis: {
@@ -138,12 +150,12 @@ Object.assign(window, {
     Object.assign(window, { fake: state, ACTIVITY });
     return registration.panels.activity.mount(context as PanelContext);
   },
-  mountConfiguration: (settings?: unknown, preferences: Record<string, unknown> = {}) => {
+  mountConfiguration: (settings?: unknown, preferences: Record<string, unknown> = {}, toasts = true) => {
     const { fake: state, context } = fake();
     if (settings !== undefined) state.values.set('settings/speech', settings);
     for (const [key, value] of Object.entries(ACTIVITY)) state.values.set(key, value);
     for (const [key, value] of Object.entries(preferences)) state.preferences.set(key, value);
     Object.assign(window, { fake: state, ACTIVITY });
-    return registration.configuration.mount(context as ConfigurationContext);
+    return registration.configuration.mount((toasts ? context : { ...(context as object), toasts: undefined }) as ConfigurationContext);
   },
 });

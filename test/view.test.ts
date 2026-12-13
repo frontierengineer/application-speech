@@ -121,6 +121,7 @@ const SAMPLE = "Good morning, Maria. Dr. Baker's team finished 9 of the 12 tests
 const textOf = (page: Page, selector: string) => page.evaluate<string>(`document.querySelector(${JSON.stringify(selector)}).textContent`);
 const textIs = (page: Page, selector: string, text: string) => page.waitForFunction(`document.querySelector(${JSON.stringify(selector)}).textContent === ${JSON.stringify(text)}`);
 const stored = (page: Page) => page.evaluate<unknown>(`window.fake.values.get('settings/speech')`);
+const toasts = (page: Page) => page.evaluate<unknown[]>(`window.fake.toasts`);
 const voices = (page: Page) => page.evaluate<unknown>(`[...document.querySelectorAll('select[name="voice"] optgroup')].map((group) => [group.label, group.children.length, group.children[0].textContent])`);
 
 test('the configuration view shows the saved settings, saves what is chosen and restores the defaults', { skip }, async () => {
@@ -138,16 +139,50 @@ test('the configuration view shows the saved settings, saves what is chosen and 
   await page.locator('button[type="submit"]').click();
   await page.waitForFunction(`window.fake.values.get('settings/speech')?.voice === 'am_adam'`);
   assert.deepEqual(await stored(page), { model: 'kokoro-v1.0', voice: 'am_adam', speed: 1.5, threads: 16 });
-  await textIs(page, '.status', 'Saved. The next utterance speaks with these settings.');
+  const told = [{ text: "Speech's settings are saved. The next utterance speaks with them.", tone: 'success', priority: 'low' }];
+  await page.waitForFunction(`window.fake.toasts.length === 1`);
+  assert.deepEqual(await toasts(page), told);
+  assert.equal(await textOf(page, '.status'), '', 'what came of Save is said by the toast alone');
   assert.equal(await page.evaluate(`document.querySelector('input[name="threads"]').value`), '16', 'what was saved is what shows');
 
   await page.locator('button.restore').click();
-  await textIs(page, '.status', 'The defaults are restored. The next utterance speaks with these settings.');
+  await page.waitForFunction(`window.fake.toasts.length === 2`);
+  assert.deepEqual((await toasts(page))[1], { text: 'Speech has its default settings again. The next utterance speaks with them.', tone: 'success', priority: 'low' });
+  assert.equal(await textOf(page, '.status'), '');
   assert.deepEqual(await stored(page), { model: 'kokoro-v1.0', voice: 'af_heart', speed: 1, threads: 0 });
   assert.equal(await page.evaluate(`document.querySelector('select[name="voice"]').value`), 'af_heart');
 
   await page.evaluate(`window.fake.change('settings/speech', { voice: 'bf_lily', speed: 0.9, threads: 0 })`);
   await page.waitForFunction(`document.querySelector('select[name="voice"]').value === 'bf_lily'`);
+});
+
+test('settings that were not saved are told of in a toast, the form keeping them, and ones that could not be read inline until they are', { skip }, async () => {
+  const page = await open('dark', `window.mountConfiguration({ voice: 'bm_george' })`);
+  await page.waitForFunction(`document.querySelector('select[name="voice"]').value === 'bm_george'`);
+  await page.evaluate(`window.fake.refused.write = 'The store is full.'`);
+  await page.locator('select[name="voice"]').selectOption('am_adam');
+  await page.locator('button[type="submit"]').click();
+  await page.waitForFunction(`window.fake.toasts.length === 1`);
+  assert.deepEqual(await toasts(page), [{ text: "Speech's settings were not saved, and those from before still apply: The store is full.", tone: 'danger' }]);
+  assert.equal(await textOf(page, '.status'), '');
+  assert.deepEqual(await stored(page), { voice: 'bm_george' });
+  assert.equal(await page.evaluate(`document.querySelector('select[name="voice"]').value`), 'am_adam');
+
+  await page.evaluate(`window.fake.refused = { read: 'The Host is away.' }, window.fake.change('settings/speech', { voice: 'bf_lily' })`);
+  await textIs(page, '.status', 'The settings could not be read: The Host is away.');
+  assert.equal(await page.evaluate(`document.querySelector('.status').dataset.tone`), 'danger');
+  await page.evaluate(`window.fake.refused = {}, window.fake.change('settings/speech', { voice: 'bf_lily' })`);
+  await textIs(page, '.status', '');
+  assert.equal((await toasts(page)).length, 1, 'what could not be read is no toast');
+});
+
+test('a Frontier without toasts saves all the same', { skip }, async () => {
+  const page = await open('dark', `window.threw = [], window.addEventListener('unhandledrejection', (event) => window.threw.push(String(event.reason))), window.mountConfiguration(undefined, {}, false)`);
+  await page.locator('select[name="voice"]').selectOption('am_adam');
+  await page.locator('button[type="submit"]').click();
+  await page.waitForFunction(`window.fake.values.get('settings/speech')?.voice === 'am_adam'`);
+  await page.evaluate(`new Promise((resolve) => setTimeout(resolve, 50))`);
+  assert.deepEqual(await page.evaluate(`window.threw`), []);
 });
 
 test('another model brings its own voices, each model keeps the one last picked for it, and once saved each worker\'s line says how far it has got with it', { skip }, async () => {
@@ -168,7 +203,8 @@ test('another model brings its own voices, each model keeps the one last picked 
   await page.locator('input[value="kokoro-v1.1-zh"]').click();
   await page.locator('select[name="voice"]').selectOption('af_sol');
   await page.locator('button[type="submit"]').click();
-  await textIs(page, '.status', 'Saved. Each worker gets Kokoro v1.1-zh ready now and speaks again once it is, as shown under the models.');
+  await page.waitForFunction(`window.fake.toasts.length === 1`);
+  assert.deepEqual(await toasts(page), [{ text: "Speech's settings are saved. Each worker gets Kokoro v1.1-zh ready now, and speaks again once it has it.", tone: 'success', priority: 'low' }]);
   assert.deepEqual(await stored(page), { model: 'kokoro-v1.1-zh', voice: 'af_sol', speed: 1, threads: 0 });
   assert.equal(await page.evaluate(`document.querySelector('button.play').disabled`), false);
   assert.equal(await textOf(page, line('worker-1')), 'Old Xeon: Kokoro v1.0 is ready, and gives way to Kokoro v1.1-zh.');
