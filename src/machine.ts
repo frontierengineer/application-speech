@@ -3,6 +3,8 @@ import { access, constants, readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { availableParallelism, homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 
 // Everything the engines reach outside their own code, so a test can stand in
 // for the worker: its environment, the network, time and the speech runtime.
@@ -18,7 +20,13 @@ export interface Machine {
   later(ms: number, fn: () => void): () => void;
   // The package `name` as installed under the npm prefix `prefix`.
   load(prefix: string, name: string): unknown;
+  // Has Node give up now what nothing refers to any more. A model's memory
+  // is the runtime's own, which Node does not count, so without this it keeps
+  // the hundreds of megabytes of one no longer in use until it happens to look.
+  collect(): void;
 }
+
+let collectGarbage: (() => void) | null = null;
 
 export const realMachine: Machine = {
   env: process.env,
@@ -34,6 +42,17 @@ export const realMachine: Machine = {
     return () => clearTimeout(timer);
   },
   load: (prefix, name) => createRequire(join(prefix, 'package.json'))(name),
+  collect: () => {
+    try {
+      if (collectGarbage === null) {
+        setFlagsFromString('--expose-gc');
+        collectGarbage = runInNewContext('gc') as () => void;
+      }
+      collectGarbage();
+    } catch {
+      // Node gives it up later, on its own.
+    }
+  },
 };
 
 export interface Command {

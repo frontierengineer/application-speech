@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Contributions } from '../../application';
+import { bytesOf, DEFAULT_MODEL, modelOf } from '../src/models.ts';
+import { megabytes } from '../src/text.ts';
 import { registration as surface } from '../surface.ts';
 import { registration as worker } from '../worker.ts';
 
@@ -22,9 +24,14 @@ test('the panel and the configuration view declared are registered, and so is th
   assert.ok((panel?.icon.length ?? 0) > 0);
 });
 
+test('the description says how many voices the default model has and how much it downloads, and the smaller one', () => {
+  const size = (id: string): string => `${megabytes(bytesOf(modelOf(id).files))} MB`;
+  assert.match(contributions.description ?? '', new RegExp(`in ${modelOf(DEFAULT_MODEL).voices.all.length} voices.*about ${size(DEFAULT_MODEL)}, or ${size('kokoro-v1.0-int8')} for the smaller one`));
+});
+
 test('every word the views ask for is translated, and every translation is asked for', () => {
   const source = ['src/view/activity.ts', 'src/view/configuration.ts'].map((file) => readFileSync(join(root, file), 'utf8')).join('\n');
-  const asked = new Set([...source.matchAll(/'((?:info|panel|sample|settings)\.[a-z_]+)'/g)].map((match) => match[1]!));
+  const asked = new Set([...source.matchAll(/'((?:info|panel|readiness|sample|settings)\.[a-z_]+)'/g)].map((match) => match[1]!));
   const known = Object.keys(translations.en ?? {});
   assert.deepEqual([...asked].filter((token) => !known.includes(token)), [], 'asked for and not translated');
   assert.deepEqual(known.filter((token) => !asked.has(token)), [], 'translated and never asked for');

@@ -10,20 +10,32 @@ type State<T> =
 
 // Getting an engine ready on its worker, in the background from the moment it
 // mounts: installing its runtime, downloading its model and loading it. What
-// probe() says is where it has got to. Work that fails is tried again after
-// 1, 4, 16, then every 60 minutes, and says when meanwhile.
+// probe() says is where it has got to, and changed() is called each time that
+// changes. Work that fails is tried again after 1, 4, 16, then every 60
+// minutes, and says when meanwhile.
 export class Preparation<T> {
-  private state: State<T> = { phase: 'working', reason: '' };
+  private held: State<T> = { phase: 'working', reason: '' };
   private failures = 0;
   private stopRetry: () => void = () => undefined;
   private readonly machine: Machine;
   private readonly title: string;
   private readonly work: (report: (reason: string) => void) => Promise<Prepared<T>>;
+  private readonly changed: () => void;
 
-  constructor(machine: Machine, title: string, work: (report: (reason: string) => void) => Promise<Prepared<T>>) {
+  constructor(machine: Machine, title: string, work: (report: (reason: string) => void) => Promise<Prepared<T>>, changed: () => void = () => undefined) {
     this.machine = machine;
     this.title = title;
     this.work = work;
+    this.changed = changed;
+  }
+
+  private get state(): State<T> {
+    return this.held;
+  }
+
+  private set state(next: State<T>) {
+    this.held = next;
+    this.changed();
   }
 
   start(): void {

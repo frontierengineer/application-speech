@@ -1,60 +1,34 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SpeechSynthesizerContext, SpeechSynthesizerImplementation, SpeechSynthesizerOpenInput, SpeechSynthesizerStream, Subscription } from '../../application';
-import { Activity, ACTIVITY_PREFIX } from './activity.ts';
-import { fetchAll, megabytes, present, type Remote } from './files.ts';
+import { Activity, ACTIVITY_PREFIX, type Readiness } from './activity.ts';
+import { fetchAll, missing, removeAllBut, share } from './files.ts';
 import { type Machine, messageOf } from './machine.ts';
+import { EARLIER_MODEL, type Model, modelOf, MODELS } from './models.ts';
 import { pcmOf } from './pcm.ts';
-import { Preparation, Serial } from './preparing.ts';
+import { Preparation, type Prepared, Serial } from './preparing.ts';
 import { firstPhraseOf, sentencesOf } from './sentences.ts';
-import { type Sherpa, sherpaOnnx, type Tts } from './runtime.ts';
+import { sherpaOnnx } from './runtime.ts';
 import { DEFAULT_SETTINGS, type Settings, SETTINGS_KEY, settingsOf, threadsFor } from './settings.ts';
+import { type Speaker, Speakers } from './speakers.ts';
 import { speakable } from './speakable.ts';
-import { type Accent, english, type KokoroVoice, VOICES, voiceFor } from './voices.ts';
+import { megabytes } from './text.ts';
+import { english, type KokoroVoice, voiceFor } from './voices.ts';
 
-const KOKORO = 'https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0/resolve/57adb37fc0e8d4bd430cfc1b8f8c2294945b9af2';
-
-// Kokoro v1.0, quantized, with the American and British English lexicons it
-// reads words through.
-export const KOKORO_FILES: readonly Remote[] = [
-  { name: 'model.int8.onnx', url: `${KOKORO}/model.int8.onnx`, bytes: 114202993, sha256: '75635ea3b85a32d00094dcdd61a258aba87c160f7c264c304a7b3ae9d734195e' },
-  { name: 'voices.bin', url: `${KOKORO}/voices.bin`, bytes: 28200960, sha256: '1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29' },
-  { name: 'tokens.txt', url: `${KOKORO}/tokens.txt`, bytes: 687, sha256: '6ebb6bb288f20f3ae8d004d3c2ca27697da27c037d75e81a60e2a6a663f95425' },
-  { name: 'lexicon-us-en.txt', url: `${KOKORO}/lexicon-us-en.txt`, bytes: 5956885, sha256: '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14' },
-  { name: 'lexicon-gb-en.txt', url: `${KOKORO}/lexicon-gb-en.txt`, bytes: 6366635, sha256: 'c4cbb37316f62210dff52718a7afcaae24f50c032cc75ab47ae67b831d1049e7' },
-];
-
-// Kokoro loaded with one accent's lexicon, and the words that lexicon knows.
-interface Speaker {
-  tts: Tts;
-  known: (word: string) => boolean;
-  // Kokoro speaks one sentence at a time, for every utterance on this worker.
-  speaking: Serial;
-}
-
-type Loaded = { ok: true; speaker: Speaker } | { ok: false; reason: string };
-
-const ACCENTS: Record<Accent, string> = { us: 'American', gb: 'British' };
 // How long opening an utterance, or getting ready, waits for the settings
-// before it goes on with what it has.
+// before it goes on with what it has; and how long after a read of them that
+// failed they are read again.
 const SETTINGS_WAIT_MS = 3000;
-
-async function wordsOf(lexicon: string): Promise<Set<string>> {
-  const words = new Set<string>();
-  for (const line of (await readFile(lexicon, 'utf8')).split('\n')) {
-    const space = line.indexOf(' ');
-    if (space > 0) words.add(line.slice(0, space).toLowerCase());
-  }
-  return words;
-}
+const SETTINGS_AGAIN_MS = 60_000;
+const READING = 'Reading the settings of Speech.';
 
 const shortened = (text: string, longest = 60): string => (text.length <= longest ? text : `${text.slice(0, longest - 1)}…`);
 const streamId = (): string => Math.random().toString(36).slice(2, 7).padEnd(5, '0');
 
-const describeSettings = (settings: Settings, threads: number): string =>
-  `voice ${settings.voice === '' ? 'by language' : settings.voice}, speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}, ${threads} threads${settings.threads === 0 ? ' (automatic)' : ''}`;
+const describeSettings = (settings: Settings, threads: number, model: Model): string =>
+  `model ${model.title}, voice ${settings.voice === '' ? 'by language' : settings.voice}, speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}, ${threads} threads${settings.threads === 0 ? ' (automatic)' : ''}`;
 
 interface Spoken {
+  model: Model;
   speaker: Speaker;
   voice: KokoroVoice;
   settings: Settings;
@@ -63,7 +37,7 @@ interface Spoken {
   machine: Machine;
 }
 
-function utterance({ speaker, voice, settings, input, activity, machine }: Spoken): SpeechSynthesizerStream {
+function utterance({ model, speaker, voice, settings, input, activity, machine }: Spoken): SpeechSynthesizerStream {
   const stream = streamId();
   const note = (kind: string, detail: string, extra: { ms?: number; audioMs?: number } = {}): void => void activity.record(stream, kind, detail, extra);
   const openedAt = machine.now();
@@ -76,7 +50,7 @@ function utterance({ speaker, voice, settings, input, activity, machine }: Spoke
   let audioMs = 0;
   const spoken: Promise<void>[] = [];
   activity.setVoice(voice.id);
-  note('opened', `${voice.title} (${voice.id}), speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}`);
+  note('opened', `${voice.title} (${voice.id}), ${model.title}, speed ${settings.speed}, first phrase ${settings.firstPhraseEarly ? 'early' : 'whole'}`);
 
   // Audio as Kokoro makes it: the first of the utterance says how long it
   // took from its first text, and the first of each later piece whether the
@@ -214,111 +188,153 @@ const quietly = (subscribe: () => Subscription): Subscription => {
 };
 
 // Kokoro on this worker: it installs sherpa-onnx in the application's own
-// directory, downloads the model to the engine's, and loads it with the
-// American lexicon, all from the moment it mounts; the British one loads
-// the first time a British voice speaks. It speaks with the settings in the
-// store, following them as they change, and records what it does in the
-// store for the Speech activity panel.
-export function kokoro(context: SpeechSynthesizerContext, machine: Machine, files: readonly Remote[] = KOKORO_FILES): SpeechSynthesizerImplementation {
-  const models = context.directories.placed;
+// directory, downloads the model its settings name to a directory of the
+// model's own in the engine's, and loads it with the American lexicon, all
+// from the moment it mounts; the British one loads the first time a British
+// voice speaks. It speaks with the settings in the store, following them as
+// they change: another model is got ready in place of the one in use, whose
+// files are removed only then, and until then it answers Unavailable, saying
+// how far it has got, as a probe that answered ready would hide that. It
+// records what it does in the store for the Speech activity panel.
+export function kokoro(context: SpeechSynthesizerContext, machine: Machine, models: readonly Model[] = MODELS): SpeechSynthesizerImplementation {
+  const { placed } = context.directories;
   const activity = new Activity(context.store, machine, context.currentWorker);
-  let settings: Settings = DEFAULT_SETTINGS;
+  let settings: Settings = settingsOf(DEFAULT_SETTINGS, models);
   let threads = threadsFor(settings, machine.cores);
+  let current: { model: Model; preparation: Preparation<Speakers>; abort: AbortController; speakers: Speakers | null } | null = null;
   let spokeYet = false;
-  const speakers = new Map<Accent, Promise<Loaded>>();
-  const speakerOf = (sherpa: Sherpa, accent: Accent): Promise<Loaded> => {
-    const loading = speakers.get(accent);
-    if (loading !== undefined) return loading;
-    const lexicon = join(models, `lexicon-${accent}-en.txt`);
-    const using = threads;
-    const began = machine.now();
-    activity.record('', 'loading', `Kokoro with the ${ACCENTS[accent]} lexicon, on ${using} threads`);
-    let started: Promise<Loaded> | undefined;
-    started = (async (): Promise<Loaded> => {
-      try {
-        const [tts, words] = await Promise.all([
-          sherpa.OfflineTts.createAsync({
-            model: { kokoro: { model: join(models, 'model.int8.onnx'), voices: join(models, 'voices.bin'), tokens: join(models, 'tokens.txt'), lexicon }, numThreads: using, provider: 'cpu', debug: false },
-            maxNumSentences: 1,
-          }),
-          wordsOf(lexicon),
-        ]);
-        activity.record('', 'ready', `Kokoro loaded with the ${ACCENTS[accent]} lexicon, on ${using} threads`, { ms: machine.now() - began });
-        return { ok: true, speaker: { tts, known: (word) => words.has(word), speaking: new Serial() } };
-      } catch (thrown) {
-        if (speakers.get(accent) === started) speakers.delete(accent);
-        const reason = `Kokoro did not load: ${messageOf(thrown)}`;
-        activity.record('', 'failed', reason, { ms: machine.now() - began });
-        return { ok: false, reason };
-      }
-    })();
-    speakers.set(accent, started);
-    return started;
+  let disposed = false;
+  let stopAgain: () => void = () => undefined;
+  // One model is got ready, or another's files removed, at a time, so a
+  // model chosen again is never loaded while its files are being removed.
+  const preparing = new Serial();
+  const reading = new Serial();
+  const loads = new Set<Promise<unknown>>();
+
+  // Every other model's files, and those an earlier version kept in the
+  // engine's directory itself, removed once nothing is loading from them,
+  // and the memory of the one it spoke with before given up.
+  const free = async (model: Model, signal: AbortSignal): Promise<void> => {
+    await Promise.all(loads);
+    machine.collect();
+    const { removed, failed } = await removeAllBut(placed, model.id, signal);
+    if (removed.length > 0) activity.record('', 'freed', `Removed from this worker, as ${model.title} is ready: ${removed.join(', ')}`);
+    for (const each of failed) activity.record('', 'error', `Could not be removed from this worker: ${each}`);
   };
 
-  const preparation = new Preparation<Sherpa>(machine, 'Kokoro', async (report) => {
+  const load = async (model: Model, signal: AbortSignal, report: (reason: string) => void): Promise<Prepared<Speakers>> => {
     const began = machine.now();
+    const directory = join(placed, model.id);
+    const unwanted = { ok: false as const, reason: `${model.title} is no longer the chosen model` };
+    const failed = (reason: string): { ok: false; reason: string } => {
+      if (signal.aborted) return unwanted;
+      activity.record('', 'failed', reason, { ms: machine.now() - began });
+      return { ok: false, reason };
+    };
+    if (signal.aborted) return unwanted;
     const tell = (reason: string): void => {
       report(reason);
       activity.record('', 'preparing', reason);
     };
-    tell('Getting Kokoro ready on this worker.');
-    const failed = (reason: string): { ok: false; reason: string } => {
-      activity.record('', 'failed', reason, { ms: machine.now() - began });
-      return { ok: false, reason };
-    };
+    tell(`Getting ${model.title} ready on this worker.`);
     try {
       const runtime = await sherpaOnnx(machine, context.directories.private, tell);
       if (!runtime.ok) return failed(runtime.reason);
-      if (!(await present(models, files))) {
-        const fetched = await fetchAll(machine, files, models, (bytes, total) => {
-          report(`Downloading Kokoro to this worker: ${megabytes(bytes)} of ${megabytes(total)} MB.`);
-          activity.progress('', 'downloading', `${megabytes(bytes)} of ${megabytes(total)} MB`);
-        });
+      const earlier = models.find(({ id }) => id === EARLIER_MODEL)?.files ?? [];
+      await share(model.files, directory, [...models.filter((other) => other !== model).map(({ id, files }) => ({ directory: join(placed, id), files })), { directory: placed, files: earlier }]);
+      const wanted = await missing(directory, model.files);
+      if (wanted.length > 0) {
+        const fetched = await fetchAll(machine, wanted, directory, (bytes, total) => {
+          if (signal.aborted) return;
+          const said = `${megabytes(bytes)} of ${megabytes(total)} MB`;
+          report(`Downloading ${model.title} to this worker: ${said}.`);
+          activity.progress('', 'downloading', `${model.title}: ${said}`);
+        }, signal);
         if (!fetched.ok) return failed(fetched.reason);
       }
-      await within(machine, settled, SETTINGS_WAIT_MS);
-      report('Loading Kokoro into memory.');
-      const american = await speakerOf(runtime.sherpa, 'us');
+      if (signal.aborted) return unwanted;
+      report(`Loading ${model.title} into memory.`);
+      const speakers = new Speakers({ machine, activity, sherpa: runtime.sherpa, model, directory, threads: () => threads, loads });
+      if (current !== null) current.speakers = speakers;
+      const american = await speakers.of('us');
+      if (signal.aborted) return unwanted;
       if (!american.ok) return american;
-      warm(runtime.sherpa);
-      return { ok: true, value: runtime.sherpa };
+      warm(speakers);
+      void preparing.run(() => free(model, signal));
+      return { ok: true, value: speakers };
     } catch (thrown) {
       return failed(messageOf(thrown));
     }
-  });
+  };
 
   // A British voice set as the voice loads the British lexicon at once,
   // rather than when it first speaks.
-  const warm = (sherpa: Sherpa): void => {
-    const accent = VOICES.find((voice) => voice.id === settings.voice)?.accent;
-    if (accent !== undefined && !speakers.has(accent)) void speakerOf(sherpa, accent);
+  const warm = (speakers: Speakers): void => {
+    const accent = voiceFor(modelOf(settings.model, models).voices, null, '', settings.voice)?.accent;
+    if (accent !== undefined) void speakers.of(accent);
   };
+
+  // Gets model ready in place of the one in use.
+  const prepare = (model: Model): void => {
+    if (current !== null) {
+      if (current.model === model) return;
+      current.preparation.dispose();
+      current.abort.abort();
+      activity.record('', 'switching', `From ${current.model.title} to ${model.title}`);
+    }
+    const abort = new AbortController();
+    const preparation = new Preparation<Speakers>(machine, model.title, (report) => preparing.run(() => load(model, abort.signal, report)), () => {
+      if (current?.preparation === preparation) activity.setReadiness(model.id, readinessNow());
+    });
+    current = { model, preparation, abort, speakers: null };
+    preparation.start();
+  };
+  const readinessNow = (): Readiness => {
+    const probed = current?.preparation.probe() ?? { ready: false as const, reason: READING };
+    return { ready: probed.ready, reason: probed.ready ? '' : probed.reason };
+  };
+
   const apply = (next: Settings): void => {
     const nextThreads = threadsFor(next, machine.cores);
     if (JSON.stringify(next) === JSON.stringify(settings) && nextThreads === threads) return;
+    const model = modelOf(next.model, models);
     settings = next;
     if (!spokeYet) activity.setVoice(next.voice);
-    activity.record('', 'settings', describeSettings(next, nextThreads));
-    const sherpa = preparation.value();
-    if (nextThreads !== threads) {
-      threads = nextThreads;
-      const loaded = [...speakers.keys()];
-      speakers.clear();
-      if (sherpa !== null) for (const accent of loaded) void speakerOf(sherpa, accent);
+    activity.record('', 'settings', describeSettings(next, nextThreads, model));
+    const rethreaded = nextThreads !== threads;
+    threads = nextThreads;
+    if (current === null) return;
+    if (current.model !== model) {
+      prepare(model);
+      return;
     }
-    if (sherpa !== null) warm(sherpa);
+    if (rethreaded) {
+      current.speakers?.again();
+      void Promise.all(loads).then(() => machine.collect());
+    }
+    const speakers = current.preparation.value();
+    if (speakers !== null) warm(speakers);
   };
-  const readSettings = async (): Promise<void> => {
+  const readSettings = (): Promise<void> => reading.run(async () => {
+    if (disposed) return;
+    stopAgain();
+    let reason: string;
     try {
       const read = await context.store.getJson(SETTINGS_KEY);
-      if (read.ok) apply(settingsOf(read.value));
-      else activity.record('', 'error', `The settings could not be read: ${read.message}`);
+      if (disposed) return;
+      if (read.ok) {
+        apply(settingsOf(read.value, models));
+        return;
+      }
+      reason = read.message;
     } catch (thrown) {
-      activity.record('', 'error', `The settings could not be read: ${messageOf(thrown)}`);
+      reason = messageOf(thrown);
     }
-  };
+    activity.record('', 'error', `The settings could not be read, so those in use stay: ${reason}`);
+    stopAgain = machine.later(SETTINGS_AGAIN_MS, () => void readSettings());
+  });
   activity.setVoice(settings.voice);
+  activity.setReadiness(settings.model, readinessNow());
   const settled = readSettings();
   const watches = [
     quietly(() => context.store.watch('settings/', (change) => {
@@ -328,22 +344,26 @@ export function kokoro(context: SpeechSynthesizerContext, machine: Machine, file
       if (change.key === activity.key && change.kind === 'deleted') activity.clear();
     })),
   ];
-  preparation.start();
+  const started = within(machine, settled, SETTINGS_WAIT_MS).then(() => {
+    if (!disposed) prepare(modelOf(settings.model, models));
+  });
 
   return {
     async probe() {
-      return preparation.probe();
+      const { ready, reason } = readinessNow();
+      return ready ? { ready } : { ready, reason };
     },
     async voices() {
-      return VOICES.map(({ id, title, languages }) => ({ id, title, languages }));
+      return modelOf(settings.model, models).voices.all.map(({ id, title, languages }) => ({ id, title, languages }));
     },
     async open(input) {
-      await within(machine, settled, SETTINGS_WAIT_MS);
+      await started;
       const chosen = settings;
+      const model = modelOf(chosen.model, models);
       const refused = (message: string): void => void activity.record('', 'error', message);
-      const voice = voiceFor(input.voice, input.language, chosen.voice);
+      const voice = voiceFor(model.voices, input.voice, input.language, chosen.voice);
       if (voice === null) {
-        const message = `Kokoro has no voice ${input.voice}; its voices are ${VOICES.map(({ id }) => id).join(', ')}`;
+        const message = `${model.title} has no voice ${input.voice}; its voices are ${model.voices.all.map(({ id }) => id).join(', ')}`;
         refused(message);
         return { ok: false, message, retriable: false, field: 'voice' };
       }
@@ -352,22 +372,24 @@ export function kokoro(context: SpeechSynthesizerContext, machine: Machine, file
         refused(message);
         return { ok: false, message, retriable: false, field: 'language' };
       }
-      const sherpa = preparation.value();
-      if (sherpa === null) {
-        const probed = preparation.probe();
-        const message = probed.ready ? 'Kokoro is not ready on this worker.' : probed.reason;
-        refused(message);
-        return { ok: false, unavailable: true, message };
+      const speakers = current?.preparation.value() ?? null;
+      if (speakers === null) {
+        const { reason } = readinessNow();
+        refused(reason);
+        return { ok: false, unavailable: true, message: reason };
       }
-      const loaded = await speakerOf(sherpa, voice.accent);
+      const loaded = await speakers.of(voice.accent);
       if (!loaded.ok) return { ok: false, unavailable: true, message: loaded.reason };
       spokeYet = true;
-      return utterance({ speaker: loaded.speaker, voice, settings: chosen, input, activity, machine });
+      return utterance({ model, speaker: loaded.speaker, voice, settings: chosen, input, activity, machine });
     },
     async dispose() {
+      disposed = true;
+      stopAgain();
       for (const watch of watches) watch.unsubscribe();
-      preparation.dispose();
-      speakers.clear();
+      current?.preparation.dispose();
+      current?.abort.abort();
+      activity.setReadiness(settings.model, null);
       await activity.dispose();
     },
   };

@@ -3,11 +3,15 @@ import { registration } from '../../surface.ts';
 import translations from '../../translations.json' with { type: 'json' };
 
 // Speech's views drawn in a browser on a fake installation: a store in memory, kept on the window with what the
-// sample spoke, for a test to read and change. speak answers what `window.speaking` holds, Unavailable by default.
+// sample spoke and this surface's preferences, for a test to read and change. speak answers what `speaking` holds,
+// Unavailable by default; held, an utterance plays until it is cancelled.
 interface Fake {
   values: Map<string, unknown>;
-  spoken: { options: SpeakOptions; text: string[] }[];
+  preferences: Map<string, unknown>;
+  connected: Record<string, boolean>;
+  spoken: { options: SpeakOptions; text: string[]; cancelled: boolean }[];
   speaking: Result | null;
+  held: boolean;
   change(key: string, value: unknown): void;
 }
 
@@ -18,7 +22,10 @@ const fake = (): { fake: Fake; context: unknown } => {
   };
   const state: Fake = {
     values: new Map(),
+    preferences: new Map(),
+    connected: { 'worker-1': true, 'worker-2': true },
     spoken: [],
+    held: false,
     speaking: { ok: false, unavailable: true, message: 'No speech synthesizer is placed. Place one on a worker in Workers, Speech.' },
     change(key, value) {
       if (value === undefined) state.values.delete(key);
@@ -31,6 +38,15 @@ const fake = (): { fake: Fake; context: unknown } => {
     translate: (token: string) => table[token] ?? token,
     currentSurface: { language: () => 'en-US' },
     lifecycle: { onFocus: () => ({ unsubscribe() {} }), onBlur: () => ({ unsubscribe() {} }), isFocused: () => true, onUnmount: () => ({ unsubscribe() {} }) },
+    surfacePreferences: {
+      get: (key: string, fallback: unknown = null) => (state.preferences.has(key) ? state.preferences.get(key) : fallback),
+      set: (key: string, value: unknown) => void state.preferences.set(key, value),
+      delete: (key: string) => void state.preferences.delete(key),
+    },
+    workers: {
+      list: async () => ({ ok: true, value: Object.entries(state.connected).map(([id, connected]) => ({ id, title: () => (id === 'worker-1' ? 'Old Xeon' : 'Studio'), isConnected: () => connected })) }),
+      onChanged: () => ({ unsubscribe() {} }),
+    },
     store: {
       getJson: async (key: string) => ({ ok: true, value: state.values.has(key) ? JSON.parse(JSON.stringify(state.values.get(key))) : null }),
       putJson: async ({ key, value }: { key: string; value: unknown }) => {
@@ -51,7 +67,7 @@ const fake = (): { fake: Fake; context: unknown } => {
     speechSynthesis: {
       speak: async (options: SpeakOptions, handler: (event: UtteranceEvent) => void) => {
         if (state.speaking !== null && !state.speaking.ok) return state.speaking;
-        const spoken = { options, text: [] as string[] };
+        const spoken = { options, text: [] as string[], cancelled: false };
         state.spoken.push(spoken);
         return {
           ok: true,
@@ -63,10 +79,10 @@ const fake = (): { fake: Fake; context: unknown } => {
             flush: async () => ({ ok: true, value: undefined }),
             end: async () => {
               handler({ kind: 'started' });
-              setTimeout(() => handler({ kind: 'ended', reason: 'finished' }), 50);
+              if (!state.held) setTimeout(() => handler({ kind: 'ended', reason: 'finished' }), 50);
               return { ok: true, value: undefined };
             },
-            cancel: () => undefined,
+            cancel: () => { spoken.cancelled = true; },
           },
         };
       },
@@ -82,7 +98,7 @@ const BEGAN = Date.UTC(2026, 11, 8, 14, 3, 0);
 // Two workers: a slow one, whose latest utterance came late and ran out of audio, and one that spoke in time.
 const ACTIVITY = {
   'activity/worker-1': {
-    workerId: 'worker-1', workerName: 'Old Xeon', voice: 'af_heart', updatedAt: BEGAN + 9000,
+    workerId: 'worker-1', workerName: 'Old Xeon', model: 'kokoro-v1.0', readiness: { ready: true, reason: '' }, voice: 'af_heart', updatedAt: BEGAN + 9000,
     events: [
       event(BEGAN, '', 'preparing', 'Getting Kokoro ready on this worker.'),
       event(BEGAN + 10, '', 'loading', 'Kokoro with the American lexicon, on 4 threads'),
@@ -104,7 +120,7 @@ const ACTIVITY = {
     ],
   },
   'activity/worker-2': {
-    workerId: 'worker-2', workerName: 'Studio', voice: 'bf_emma', updatedAt: BEGAN + 2000,
+    workerId: 'worker-2', workerName: 'Studio', model: 'kokoro-v1.0', readiness: { ready: false, reason: 'Downloading Kokoro v1.0 to this worker: 120 of 366 MB.' }, voice: 'bf_emma', updatedAt: BEGAN + 2000,
     events: [
       event(BEGAN + 1000, 'p0q1r', 'opened', 'Emma (bf_emma), speed 1, first phrase early'),
       event(BEGAN + 1001, 'p0q1r', 'text', '40 chars'),
@@ -122,10 +138,12 @@ Object.assign(window, {
     Object.assign(window, { fake: state, ACTIVITY });
     return registration.panels.activity.mount(context as PanelContext);
   },
-  mountConfiguration: (settings?: unknown) => {
+  mountConfiguration: (settings?: unknown, preferences: Record<string, unknown> = {}) => {
     const { fake: state, context } = fake();
     if (settings !== undefined) state.values.set('settings/speech', settings);
-    Object.assign(window, { fake: state });
+    for (const [key, value] of Object.entries(ACTIVITY)) state.values.set(key, value);
+    for (const [key, value] of Object.entries(preferences)) state.preferences.set(key, value);
+    Object.assign(window, { fake: state, ACTIVITY });
     return registration.configuration.mount(context as ConfigurationContext);
   },
 });

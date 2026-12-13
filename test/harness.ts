@@ -9,9 +9,9 @@ import type { Sherpa, Tts } from '../src/runtime.ts';
 
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-export function remoteOf(name: string, text: string): { remote: Remote; bytes: Uint8Array } {
+export function remoteOf(name: string, text: string, at = 'https://models.test'): { remote: Remote; bytes: Uint8Array } {
   const bytes = new TextEncoder().encode(text);
-  return { remote: { name, url: `https://models.test/${name}`, bytes: bytes.length, sha256: sha256(bytes) }, bytes };
+  return { remote: { name, url: `${at}/${name}`, bytes: bytes.length, sha256: sha256(bytes) }, bytes };
 }
 
 export interface FakeSherpa extends Sherpa {
@@ -140,6 +140,7 @@ export function harness(options: { installed?: boolean } = {}): Harness {
       return () => clearTimeout(timer);
     },
     load: () => sherpa,
+    collect: () => undefined,
   };
   return { base, store: fakeStore(), machine, sherpa, served, fetched, directories };
 }

@@ -35,5 +35,6 @@ test('a word the lexicon does not know is split into words it does, spelled when
   assert.equal(speakable('The API is on the CPU.', known), 'The a p i is on the c p u.');
   assert.equal(speakable("See https://example.com/a?b=c for more, don't call me at Café.", known), "See a link for more, don't call me at Cafe.");
   assert.equal(speakable("The worker's deck runs zxq.", known), "The worker's deck runs z x q.");
+  assert.equal(speakable("The deck's build is the node's, the rows' and the run's.", known), 'The deck build is the node, the rows and the runs.');
   assert.equal(speakable('**The** `build` & run 🚀 # deck', known), 'The build and run deck');
 });

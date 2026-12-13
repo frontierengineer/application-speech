@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, link, mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type Machine, messageOf } from './machine.ts';
 
@@ -27,18 +27,19 @@ async function hashOf(path: string, hash: ReturnType<typeof createHash>): Promis
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
 }
 
-// Whether every file is in directory, whole. A file is only ever renamed to
+// The files that are not in directory, whole. A file is only ever renamed to
 // its name once it was checked, so its size is enough.
-export async function present(directory: string, remotes: readonly Remote[]): Promise<boolean> {
-  for (const remote of remotes) if ((await sizeOf(join(directory, remote.name))) !== remote.bytes) return false;
-  return true;
+export async function missing(directory: string, remotes: readonly Remote[]): Promise<Remote[]> {
+  const absent: Remote[] = [];
+  for (const remote of remotes) if ((await sizeOf(join(directory, remote.name))) !== remote.bytes) absent.push(remote);
+  return absent;
 }
 
 // Fetches remote into directory, telling progress how many of its bytes are
 // here. What an earlier attempt left in `<name>.part` is kept and continued
 // from, so a large model survives a dropped connection. Nothing is kept
 // under the file's own name unless its size and SHA-256 are the pinned ones.
-export async function fetchFile(machine: Machine, remote: Remote, directory: string, progress: (bytes: number) => void): Promise<Fetched> {
+export async function fetchFile(machine: Machine, remote: Remote, directory: string, progress: (bytes: number) => void, signal?: AbortSignal): Promise<Fetched> {
   const final = join(directory, remote.name);
   if ((await sizeOf(final)) === remote.bytes) {
     progress(remote.bytes);
@@ -54,7 +55,7 @@ export async function fetchFile(machine: Machine, remote: Remote, directory: str
     }
     let hash = createHash('sha256');
     if (have > 0) await hashOf(part, hash);
-    const response = await machine.fetch(remote.url, { headers: have > 0 ? { Range: `bytes=${have}-` } : {}, redirect: 'follow' });
+    const response = await machine.fetch(remote.url, { headers: have > 0 ? { Range: `bytes=${have}-` } : {}, redirect: 'follow', ...(signal === undefined ? {} : { signal }) });
     if (have > 0 && response.status === 200) {
       have = 0;
       hash = createHash('sha256');
@@ -90,15 +91,64 @@ export async function fetchFile(machine: Machine, remote: Remote, directory: str
 
 // Fetches every file in turn, telling progress how many bytes of all of
 // them are here.
-export async function fetchAll(machine: Machine, remotes: readonly Remote[], directory: string, progress: (bytes: number, total: number) => void): Promise<Fetched> {
+export async function fetchAll(machine: Machine, remotes: readonly Remote[], directory: string, progress: (bytes: number, total: number) => void, signal?: AbortSignal): Promise<Fetched> {
   const total = remotes.reduce((sum, remote) => sum + remote.bytes, 0);
   let before = 0;
   for (const remote of remotes) {
-    const fetched = await fetchFile(machine, remote, directory, (bytes) => progress(before + bytes, total));
+    if (signal?.aborted === true) return { ok: false, reason: 'it was no longer wanted' };
+    const fetched = await fetchFile(machine, remote, directory, (bytes) => progress(before + bytes, total), signal);
     if (!fetched.ok) return fetched;
     before += remote.bytes;
   }
   return { ok: true };
 }
 
-export const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)}`;
+// A directory that may hold files already downloaded, and their pins.
+export interface Kept {
+  directory: string;
+  files: readonly Remote[];
+}
+
+// Puts in directory each of remotes that another directory holds whole under
+// the same pin, so it is not downloaded again: by a second name for the same
+// file, or a copy where the file system gives it none. What cannot be put
+// there is left to be fetched.
+export async function share(remotes: readonly Remote[], directory: string, others: readonly Kept[]): Promise<void> {
+  for (const remote of await missing(directory, remotes)) {
+    const here = join(directory, remote.name);
+    for (const other of others) {
+      const same = other.files.find((file) => file.sha256 === remote.sha256 && file.bytes === remote.bytes);
+      const there = same === undefined ? null : join(other.directory, same.name);
+      if (there === null || (await sizeOf(there)) !== remote.bytes) continue;
+      try {
+        await mkdir(directory, { recursive: true });
+        await rm(here, { force: true });
+        await link(there, here).catch(async () => {
+          await copyFile(there, `${here}.copy`);
+          await rename(`${here}.copy`, here);
+        });
+        break;
+      } catch {
+        await rm(`${here}.copy`, { force: true }).catch(() => undefined);
+      }
+    }
+  }
+}
+
+// Removes everything in directory but the entry named kept, until signal
+// aborts, answering what it removed and what it could not.
+export async function removeAllBut(directory: string, kept: string, signal: AbortSignal): Promise<{ removed: string[]; failed: string[] }> {
+  const removed: string[] = [];
+  const failed: string[] = [];
+  for (const name of await readdir(directory).catch(() => [] as string[])) {
+    if (signal.aborted) break;
+    if (name === kept) continue;
+    try {
+      await rm(join(directory, name), { recursive: true, force: true });
+      removed.push(name);
+    } catch (thrown) {
+      failed.push(`${name}: ${messageOf(thrown)}`);
+    }
+  }
+  return { removed, failed };
+}

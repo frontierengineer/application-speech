@@ -3,18 +3,30 @@
 export const css = `
 html, body { block-size: 100%; margin: 0; }
 
-/* The configuration view: one column of fields, the buttons under them. */
+/* The configuration view: one column of fields, the buttons under them, then the sample. */
 .configuration { padding: var(--frontier-space-5); }
 .settings { max-inline-size: 36rem; }
 .settings h1 { font-size: var(--frontier-font-size-heading-3); margin: 0; }
+.settings h2 { font-size: var(--frontier-font-size-heading-4); margin: 0; }
 .settings .lead { color: var(--frontier-color-text-muted); }
+.settings .models { display: grid; gap: var(--frontier-space-2); }
+.settings label.model { inline-size: auto; align-items: flex-start; padding: var(--frontier-space-2) var(--frontier-space-3); border-radius: var(--frontier-radius-medium); background: var(--frontier-color-surface-sunken); }
+.settings label.model:has(input:checked) { background: var(--frontier-color-selected); }
+.settings label.model input { margin-block-start: 0.2em; }
+.settings .model-text { display: grid; gap: 2px; }
+.settings .model-text strong { font-weight: 600; }
+.settings .model-text small { color: var(--frontier-color-text-muted); }
+.settings .readiness { list-style: none; margin: var(--frontier-space-3) 0 0; padding: 0; display: grid; gap: var(--frontier-space-1); font-size: var(--frontier-font-size-small); color: var(--frontier-color-text-muted); font-variant-numeric: tabular-nums; }
+.settings .readiness li[data-ready="false"] { color: var(--frontier-color-text); }
 .settings .speed { display: grid; gap: var(--frontier-space-1); }
 .settings .speed-head { display: flex; justify-content: space-between; align-items: baseline; }
 .settings label > small, .settings .check > small { display: block; font-weight: 400; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 .settings .check { display: grid; gap: var(--frontier-space-1); }
 .settings input[type="number"] { max-inline-size: 8rem; }
 .settings .buttons { display: flex; flex-wrap: wrap; gap: var(--frontier-space-2); }
-.settings .status:empty { display: none; }
+.settings .status:empty, .settings .sample-status:empty { display: none; }
+.sample { display: grid; gap: var(--frontier-space-3); margin-block-start: var(--frontier-space-6); }
+.sample textarea { inline-size: 100%; box-sizing: border-box; resize: vertical; }
 
 /* The Speech activity panel: each worker's log, newest at the bottom. */
 body:has(.activity) { overflow: hidden; background: var(--frontier-color-surface-sunken); }

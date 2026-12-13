@@ -1,19 +1,13 @@
 import type { PanelContext, PanelMountAnswer } from '../../../application';
-import { ACTIVITY_PREFIX, type ActivityEvent, type ActivityRecord, SLOW, startsOf, summaryOf, toneOf } from '../activity.ts';
+import { type ActivityEvent, type ActivityRecord, SLOW, startsOf, summaryOf, toneOf } from '../activity.ts';
 import { text } from '../text.ts';
-import { VOICES } from '../voices.ts';
+import { voiceNamed } from '../voices.ts';
 import { ds, h, icon, info, style } from './dom.ts';
+import { followRecords } from './records.ts';
 import { css } from './styles.ts';
 
 // How near the bottom the log must be scrolled to keep following what is new.
 const FOLLOW_WITHIN_PX = 24;
-
-const recordOf = (value: unknown): ActivityRecord | null => {
-  if (value === null || typeof value !== 'object') return null;
-  const record = value as Partial<ActivityRecord>;
-  if (typeof record.workerId !== 'string' || !Array.isArray(record.events)) return null;
-  return { workerId: record.workerId, workerName: typeof record.workerName === 'string' ? record.workerName : record.workerId, voice: typeof record.voice === 'string' ? record.voice : '', updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0, events: record.events };
-};
 
 // The Speech activity panel: what Kokoro did on each worker it is placed on,
 // as it records it, newest at the bottom, each step timed from the start of
@@ -22,8 +16,6 @@ const recordOf = (value: unknown): ActivityRecord | null => {
 export function mountActivity(context: PanelContext): PanelMountAnswer {
   const t = (token: string, values: Record<string, string | number> = {}): string => text(context, token, values);
   const language = context.currentSurface.language();
-  const records = new Map<string, ActivityRecord>();
-  const reads = new Map<string, number>();
   const problem = h('p', { class: 'problem', role: 'alert' });
   const workers = h('div', { class: 'workers' });
   const log = h('div', { class: 'log', tabindex: '0', 'aria-label': t('panel.label'), ...info(t('panel.heading'), t('info.log')) }, workers);
@@ -45,8 +37,8 @@ export function mountActivity(context: PanelContext): PanelMountAnswer {
   const duration = (ms: number): string => (ms >= 10_000 ? t('panel.seconds', { seconds: (ms / 1000).toFixed(1) }) : t('panel.ms', { ms }));
   const voiceName = (id: string): string => {
     if (id === '') return t('panel.voice_by_language');
-    const voice = VOICES.find((offered) => offered.id === id);
-    return voice === undefined ? id : `${voice.title} (${id})`;
+    const voice = voiceNamed(id);
+    return voice === null ? id : `${voice.title} (${id})`;
   };
 
   const rowOf = (event: ActivityEvent, starts: Map<string, number>): HTMLTableRowElement => {
@@ -100,7 +92,7 @@ export function mountActivity(context: PanelContext): PanelMountAnswer {
   };
 
   const draw = (): void => {
-    const ordered = [...records.entries()].sort(([, a], [, b]) => a.updatedAt - b.updatedAt);
+    const ordered = [...records.held.entries()].sort(([, a], [, b]) => a.updatedAt - b.updatedAt);
     if (ordered.length === 0) {
       workers.replaceChildren(ds('frontier-empty', {}, icon('wave'), h('h2', {}, t('panel.empty_heading')), h('p', {}, t('panel.empty'))));
     } else {
@@ -109,43 +101,12 @@ export function mountActivity(context: PanelContext): PanelMountAnswer {
     if (following) log.scrollTop = log.scrollHeight;
   };
 
-  const read = async (key: string): Promise<void> => {
-    const asked = (reads.get(key) ?? 0) + 1;
-    reads.set(key, asked);
-    const got = await context.store.getJson(key);
-    if (reads.get(key) !== asked) return;
-    if (!got.ok) {
-      problem.textContent = t('panel.read_failed', { reason: got.message });
-      return;
-    }
-    const record = recordOf(got.value);
-    if (record === null) records.delete(key);
-    else records.set(key, record);
-    draw();
-  };
-
-  const watched = context.store.watch(ACTIVITY_PREFIX, (change) => {
-    if (change.kind === 'written') {
-      void read(change.key);
-      return;
-    }
-    reads.set(change.key, (reads.get(change.key) ?? 0) + 1);
-    records.delete(change.key);
-    draw();
+  const records = followRecords(context.store, draw, (reason) => {
+    problem.textContent = t('panel.read_failed', { reason });
   });
   context.lifecycle.onUnmount(() => {
-    watched.unsubscribe();
+    records.stop();
     root.remove();
   });
-
-  return (async () => {
-    const keys = await context.store.list(ACTIVITY_PREFIX);
-    if (!keys.ok) {
-      problem.textContent = t('panel.read_failed', { reason: keys.message });
-      draw();
-      return;
-    }
-    await Promise.all(keys.value.map(read));
-    draw();
-  })();
+  return records.read();
 }

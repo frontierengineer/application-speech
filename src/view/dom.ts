@@ -36,6 +36,7 @@ export function style(css: string): HTMLStyleElement {
 // Icons drawn on a 24-unit grid; the Design System sizes and strokes an svg with no width or height of its own.
 export const paths = {
   play: 'M7 5v14l11-7z',
+  stop: 'M7 7h10v10H7z',
   clear: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
   wave: 'M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2',
 } as const;

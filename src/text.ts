@@ -6,3 +6,4 @@ export function text(context: Translator, token: string, values: Record<string, 
   return context.translate(token).replace(/\{(\w+)\}/g, (whole, key: string) => (key in values ? String(values[key]) : whole));
 }
 
+export const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000)}`;

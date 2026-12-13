@@ -1,126 +1,277 @@
-import type { ConfigurationContext, ConfigurationMountAnswer, Utterance } from '../../../application';
+import type { ConfigurationContext, ConfigurationMountAnswer, Utterance, Worker } from '../../../application';
+import type { ActivityRecord } from '../activity.ts';
+import { bytesOf, modelOf, MODELS } from '../models.ts';
 import { DEFAULT_SETTINGS, MOST_THREADS, type Settings, SETTINGS_KEY, SPEEDS, settingsOf } from '../settings.ts';
-import { text } from '../text.ts';
-import { genderOf, VOICES, voiceFor } from '../voices.ts';
+import { megabytes, text } from '../text.ts';
+import { type Accent, genderOf, type KokoroVoice, voiceAmong, voiceFor, voiceNamed } from '../voices.ts';
 import { h, icon, info, style } from './dom.ts';
+import { followRecords } from './records.ts';
 import { css } from './styles.ts';
+
+// Where this surface keeps the sample's text, once a person changed it.
+export const SAMPLE_PREFERENCE = 'sample';
 
 const same = (a: Settings, b: Settings): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-// Speech's configuration view: the voice an utterance speaks with when its
+// Speech's configuration view: the Kokoro model every worker speaks with and
+// how far each has got with it, the voice an utterance speaks with when its
 // caller names none, the speed, whether the first phrase is cut early, and
 // the threads Kokoro renders with, saved to the store for every worker's
-// engine to follow; and a sample spoken in the chosen voice.
+// engine to follow; and a sample, whose text a person edits, spoken in the
+// chosen voice.
 export function mountConfiguration(context: ConfigurationContext): ConfigurationMountAnswer {
   const t = (token: string, values: Record<string, string | number> = {}): string => text(context, token, values);
   const language = context.currentSurface.language();
   let saved: Settings = DEFAULT_SETTINGS;
-  let playing: Utterance | null = null;
 
-  const optionsOf = (accent: 'us' | 'gb'): HTMLOptionElement[] =>
-    VOICES.filter((voice) => voice.accent === accent).map((voice) => h('option', { value: voice.id }, t(genderOf(voice) === 'male' ? 'settings.voice_male' : 'settings.voice_female', { name: voice.title })));
-  const voice = h('select', { name: 'voice', ...info(t('settings.voice'), t('info.voice')) },
-    h('option', { value: '' }, t('settings.voice_by_language')),
-    h('optgroup', { label: t('settings.american') }, optionsOf('us')),
-    h('optgroup', { label: t('settings.british') }, optionsOf('gb')),
-  );
+  const radios = new Map<string, HTMLInputElement>();
+  const models = MODELS.map((model) => {
+    const radio = h('input', { type: 'radio', name: 'model', value: model.id });
+    radios.set(model.id, radio);
+    return h('label', { class: 'model', ...info(model.title, t('info.model', { model: model.title })) },
+      radio,
+      h('span', { class: 'model-text' },
+        h('strong', {}, model.id === DEFAULT_SETTINGS.model ? `${model.title} ${t('settings.default_mark')}` : model.title),
+        h('small', {}, t('settings.model_size', { megabytes: megabytes(bytesOf(model.files)), license: model.license })),
+        h('small', {}, model.about),
+      ),
+    );
+  });
+  const readiness = h('ul', { class: 'readiness', 'aria-label': t('readiness.label') });
+  const voice = h('select', { name: 'voice', ...info(t('settings.voice'), t('info.voice')) });
   const speed = h('input', { type: 'range', name: 'speed', min: String(SPEEDS.lowest), max: String(SPEEDS.highest), step: '0.01', ...info(t('settings.speed'), t('info.speed')) });
   const speedShown = h('output');
   const early = h('input', { type: 'checkbox', name: 'firstPhraseEarly', ...info(t('settings.early'), t('info.early')) });
   const threads = h('input', { type: 'number', name: 'threads', min: '0', max: String(MOST_THREADS), step: '1', inputmode: 'numeric', ...info(t('settings.threads'), t('info.threads')) });
   const status = h('p', { class: 'status', role: 'status' });
 
-  const chosen = (): Settings => settingsOf({ voice: voice.value, speed: Number(speed.value), firstPhraseEarly: early.checked, threads: threads.value === '' ? 0 : Number(threads.value) });
+  // The model whose voices the form lists, and the voice last chosen of each.
+  let listed = '';
+  const picks = new Map<string, string>();
+  const chosenModel = (): string => [...radios.values()].find((radio) => radio.checked)?.value ?? saved.model;
+  const optionsOf = (accent: Accent): HTMLOptionElement[] =>
+    modelOf(listed).voices.all.filter((each) => each.accent === accent).map((each) => h('option', { value: each.id }, t(genderOf(each) === 'male' ? 'settings.voice_male' : 'settings.voice_female', { name: each.title })));
+  const nameOf = (id: string): string => voiceNamed(id)?.title ?? id;
+  const listVoices = (model: string, picked: string): void => {
+    if (listed !== model) {
+      listed = model;
+      const { voices } = modelOf(model);
+      voice.replaceChildren(
+        h('option', { value: '' }, t('settings.voice_by_language', { british: nameOf(voices.gb), american: nameOf(voices.us) })),
+        h('optgroup', { label: t('settings.american') }, optionsOf('us')),
+        h('optgroup', { label: t('settings.british') }, optionsOf('gb')),
+      );
+    }
+    voice.value = voiceAmong(modelOf(model).voices, picked);
+  };
+  const chosen = (): Settings => settingsOf({ model: chosenModel(), voice: voice.value, speed: Number(speed.value), firstPhraseEarly: early.checked, threads: threads.value === '' ? 0 : Number(threads.value) });
   const showSpeed = (): void => {
     speedShown.textContent = t('settings.speed_value', { speed: Number(speed.value).toFixed(2) });
   };
   const show = (settings: Settings): void => {
-    voice.value = settings.voice;
+    for (const [id, radio] of radios) radio.checked = id === settings.model;
+    listVoices(settings.model, settings.voice);
     speed.value = String(settings.speed);
     early.checked = settings.firstPhraseEarly;
     threads.value = String(settings.threads);
     showSpeed();
   };
-  const tell = (message: string, tone: 'danger' | null = null): void => {
-    status.textContent = message;
-    if (tone === null) status.removeAttribute('data-tone');
-    else status.setAttribute('data-tone', tone);
+  const tell = (where: HTMLElement, message: string, tone: 'danger' | null = null): void => {
+    where.textContent = message;
+    if (tone === null) where.removeAttribute('data-tone');
+    else where.setAttribute('data-tone', tone);
+  };
+
+  // How far each worker's engine has got with the model, as it writes it.
+  let workers: ReadonlyMap<string, Worker> | null = null;
+  const readinessLine = (record: ActivityRecord): HTMLLIElement => {
+    const worker = workers?.get(record.workerId);
+    const name = worker?.title() ?? record.workerName;
+    const model = modelOf(record.model).title;
+    const ready = record.readiness?.ready === true;
+    const line = worker?.isConnected() === false ? t('readiness.away', { worker: name })
+      : !ready ? t('readiness.not_ready', { worker: name, reason: record.readiness?.reason ?? '' })
+      : record.model === saved.model ? t('readiness.ready', { worker: name, model })
+      : t('readiness.ready_before', { worker: name, model, saved: modelOf(saved.model).title });
+    return h('li', { 'data-worker': record.workerId, 'data-ready': ready ? 'true' : 'false' }, line);
+  };
+  const drawReadiness = (): void => {
+    const placed = [...records.held.values()].filter((record) => record.readiness !== null && (workers === null || workers.has(record.workerId)));
+    placed.sort((a, b) => a.workerName.localeCompare(b.workerName));
+    readiness.replaceChildren(...(placed.length === 0 ? [h('li', {}, t('readiness.none'))] : placed.map(readinessLine)));
+  };
+  const records = followRecords(context.store, drawReadiness, (reason) => tell(status, t('readiness.read_failed', { reason }), 'danger'));
+  const readWorkers = async (): Promise<void> => {
+    const listing = await context.workers.list();
+    if (!listing.ok) return;
+    workers = new Map(listing.value.map((worker) => [worker.id, worker]));
+    drawReadiness();
+  };
+
+  // The sample: what it says is this surface's own, never the engine's
+  // settings. It speaks in the form's voice, saved or not; the rest of the
+  // settings speak once saved, as the engine speaks with what is saved.
+  const kept = context.surfacePreferences.get<unknown>(SAMPLE_PREFERENCE);
+  const sampleText = h('textarea', { name: 'sample', rows: '4', ...info(t('sample.text'), t('info.sample_text')) });
+  sampleText.value = typeof kept === 'string' && kept.trim() !== '' ? kept : t('sample.default');
+  const sampleHint = h('small', { class: 'sample-hint' });
+  const sampleStatus = h('p', { class: 'sample-status', role: 'status' });
+  const playButton = h('button', { type: 'button', class: 'play', 'data-variant': 'outline', onclick: () => {
+    if (playing === null) void play();
+    else {
+      stop();
+      tell(sampleStatus, t('sample.stopped'));
+    }
+  } });
+  let playing: { utterance: Utterance | null } | null = null;
+  const sampleVoice = (): KokoroVoice | null => {
+    const { model, voice: picked } = chosen();
+    return voiceFor(modelOf(model).voices, null, language, picked);
+  };
+  const drawSample = (): void => {
+    const picked = sampleVoice();
+    const lacking = picked !== null && voiceFor(modelOf(saved.model).voices, picked.id, language) === null;
+    sampleHint.textContent = lacking ? t('sample.voice_unsaved', { voice: picked.title, model: modelOf(chosen().model).title }) : t('sample.hint');
+    const [label, described, drawn] = playing === null ? [t('sample.play'), t('info.sample'), 'play' as const] : [t('sample.stop'), t('info.sample_stop'), 'stop' as const];
+    playButton.replaceChildren(icon(drawn), label);
+    for (const [name, value] of Object.entries(info(label, described))) playButton.setAttribute(name, value);
+    playButton.disabled = playing === null && (lacking || sampleText.value.trim() === '');
+  };
+  const stop = (): void => {
+    const stopped = playing;
+    playing = null;
+    stopped?.utterance?.cancel();
+    drawSample();
+  };
+  const play = async (): Promise<void> => {
+    const picked = sampleVoice();
+    if (picked === null) return;
+    const said = sampleText.value;
+    const own: { utterance: Utterance | null } = { utterance: null };
+    const form = chosen();
+    const unsaved = form.model !== saved.model || form.speed !== saved.speed || form.firstPhraseEarly !== saved.firstPhraseEarly;
+    const using = { model: modelOf(saved.model).title, speed: saved.speed };
+    let heard = false;
+    const over = (message: string, tone: 'danger' | null = null): void => {
+      if (playing !== own) return;
+      playing = null;
+      drawSample();
+      tell(sampleStatus, message, tone);
+    };
+    playing = own;
+    drawSample();
+    tell(sampleStatus, t('sample.opening'));
+    const reply = await context.speechSynthesis.speak({ voice: picked.id, language: picked.languages[0] ?? 'en-US' }, (event) => {
+      if (playing !== own) return;
+      if (event.kind === 'started') {
+        heard = true;
+        tell(sampleStatus, unsaved ? t('sample.playing_saved', using) : t('sample.playing'));
+      } else if (event.kind === 'ended' && event.reason === 'failed') over(t('sample.failed', { reason: event.failure.message }), 'danger');
+      else if (event.kind === 'ended' && event.reason === 'interrupted') over(t('sample.interrupted'));
+      else if (event.kind === 'ended') over(t(heard ? 'sample.finished' : 'sample.silent'));
+    });
+    if (!reply.ok) {
+      over(t('sample.failed', { reason: reply.message }), 'danger');
+      return;
+    }
+    if (playing !== own) {
+      reply.value.cancel();
+      return;
+    }
+    own.utterance = reply.value;
+    const written = await reply.value.write(said);
+    const ended = written.ok ? await reply.value.end() : written;
+    if (ended.ok || playing !== own) return;
+    reply.value.cancel();
+    over(t('sample.failed', { reason: ended.message }), 'danger');
   };
 
   const save = async (settings: Settings, said: string): Promise<void> => {
+    const switched = settings.model !== saved.model;
     const written = await context.store.putJson({ key: SETTINGS_KEY, value: settings });
     if (!written.ok) {
-      tell(t('settings.save_failed', { reason: written.message }), 'danger');
+      tell(status, t('settings.save_failed', { reason: written.message }), 'danger');
       return;
     }
     saved = settings;
     show(settings);
-    tell(said);
+    tell(status, `${said} ${switched ? t('settings.saved_model', { model: modelOf(settings.model).title }) : t('settings.saved_next')}`);
+    drawReadiness();
+    drawSample();
   };
 
   const load = async (): Promise<void> => {
     const read = await context.store.getJson(SETTINGS_KEY);
     if (!read.ok) {
-      tell(t('settings.read_failed', { reason: read.message }), 'danger');
+      tell(status, t('settings.read_failed', { reason: read.message }), 'danger');
       return;
     }
+    const edited = !same(chosen(), saved);
     saved = settingsOf(read.value);
-    show(saved);
-  };
-
-  const sample = async (): Promise<void> => {
-    playing?.cancel();
-    playing = null;
-    const picked = voice.value === '' ? (voiceFor(null, language, '')?.id ?? DEFAULT_SETTINGS.voice) : voice.value;
-    const unsaved = chosen().speed !== saved.speed || chosen().firstPhraseEarly !== saved.firstPhraseEarly;
-    tell(t('sample.opening'));
-    const reply = await context.speechSynthesis.speak({ voice: picked }, (event) => {
-      if (event.kind === 'started') tell(unsaved ? t('sample.playing_saved_speed', { speed: saved.speed }) : t('sample.playing'));
-      else if (event.kind === 'ended' && event.reason === 'failed') tell(t('sample.failed', { reason: event.failure.message }), 'danger');
-      else if (event.kind === 'ended' && event.reason === 'interrupted') tell(t('sample.interrupted'));
-      else if (event.kind === 'ended') tell(t('sample.finished'));
-    });
-    if (!reply.ok) {
-      tell(t('sample.failed', { reason: reply.message }), 'danger');
-      return;
-    }
-    playing = reply.value;
-    const written = await reply.value.write(t('sample.text'));
-    const ended = written.ok ? await reply.value.end() : written;
-    if (!ended.ok) tell(t('sample.failed', { reason: ended.message }), 'danger');
+    if (!edited) show(saved);
+    drawReadiness();
+    drawSample();
   };
 
   const form = h('form', { class: 'settings', novalidate: true, 'aria-label': t('settings.heading') },
     h('h1', {}, t('settings.heading')),
     h('p', { class: 'lead' }, t('settings.lead')),
+    h('fieldset', {}, h('legend', {}, t('settings.model')), h('div', { class: 'models' }, models), readiness),
     h('label', {}, t('settings.voice'), voice, h('small', {}, t('settings.voice_hint'))),
     h('label', { class: 'speed' }, h('span', { class: 'speed-head' }, t('settings.speed'), speedShown), speed, h('small', {}, t('settings.speed_hint'))),
     h('div', { class: 'check' }, h('label', {}, early, t('settings.early')), h('small', {}, t('settings.early_hint'))),
     h('label', {}, t('settings.threads'), threads, h('small', {}, t('settings.threads_hint'))),
     h('div', { class: 'buttons' },
       h('button', { type: 'submit', 'data-variant': 'primary', ...info(t('settings.save'), t('info.save')) }, t('settings.save')),
-      h('button', { type: 'button', 'data-variant': 'outline', ...info(t('settings.restore'), t('info.restore')), onclick: () => void save(DEFAULT_SETTINGS, t('settings.restored')) }, t('settings.restore')),
-      h('button', { type: 'button', 'data-variant': 'ghost', ...info(t('sample.play'), t('info.sample')), onclick: () => void sample() }, icon('play'), t('sample.play')),
+      h('button', { type: 'button', class: 'restore', 'data-variant': 'outline', ...info(t('settings.restore'), t('info.restore')), onclick: () => void save(DEFAULT_SETTINGS, t('settings.restored')) }, t('settings.restore')),
     ),
     status,
+  );
+  const sample = h('section', { class: 'settings sample', 'aria-label': t('sample.heading') },
+    h('h2', {}, t('sample.heading')),
+    h('label', {}, t('sample.text'), sampleText, sampleHint),
+    h('div', { class: 'buttons' }, playButton),
+    sampleStatus,
   );
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     void save(chosen(), t('settings.saved'));
   });
-  speed.addEventListener('input', showSpeed);
+  form.addEventListener('input', () => {
+    const model = chosenModel();
+    if (model === listed) picks.set(model, voice.value);
+    else {
+      const before = voice.value;
+      picks.set(listed, before);
+      listVoices(model, picks.get(model) ?? before);
+    }
+    showSpeed();
+    drawSample();
+  });
+  sampleText.addEventListener('input', () => {
+    const written = sampleText.value;
+    if (written.trim() === '' || written === t('sample.default')) context.surfacePreferences.delete(SAMPLE_PREFERENCE);
+    else context.surfacePreferences.set(SAMPLE_PREFERENCE, written);
+    drawSample();
+  });
 
   document.documentElement.lang = language;
   document.head.append(style(css));
-  document.body.append(h('main', { class: 'configuration' }, form));
+  document.body.append(h('main', { class: 'configuration' }, form, sample));
   show(saved);
+  drawReadiness();
+  drawSample();
 
   const watched = context.store.watch('settings/', (change) => {
-    if (change.key === SETTINGS_KEY && same(chosen(), saved)) void load();
+    if (change.key === SETTINGS_KEY) void load();
   });
+  const changed = context.workers.onChanged(() => void readWorkers());
   context.lifecycle.onUnmount(() => {
     watched.unsubscribe();
-    playing?.cancel();
+    changed.unsubscribe();
+    records.stop();
+    stop();
   });
-  return load();
+  void readWorkers();
+  return Promise.all([load(), records.read()]).then(() => undefined);
 }

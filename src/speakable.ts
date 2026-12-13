@@ -113,7 +113,11 @@ function wordOf(word: string, known: (word: string) => boolean): string {
   if (known(lower)) return word;
   const bare = lower.replace(/^'+|'+$/g, '');
   if (bare !== lower && known(bare)) return bare;
-  if (bare.endsWith("'s") && known(bare.slice(0, -2))) return word;
+  // A possessive the lexicon lacks, as it lacks "Baker's", is skipped whole,
+  // so it is said as the plural, which sounds the same, else without its 's.
+  const owner = bare.endsWith("'s") ? bare.slice(0, -2) : '';
+  if (owner !== '' && known(`${owner}s`)) return `${owner}s`;
+  if (owner !== '' && known(owner)) return owner;
   const parts = word.replace(/'/g, '').split(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/);
   if (parts.length > 1) return parts.map((part) => wordOf(part, known)).join(' ');
   if (/^[A-Z]{2,6}s?$/.test(word.replace(/'/g, ''))) return spell(word.replace(/s$/, ''));

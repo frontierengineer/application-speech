@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Result } from '../../application';
-import { Activity, activityKey, KEPT_EVENTS, type ActivityRecord, startsOf, summaryOf, toneOf } from '../src/activity.ts';
+import { Activity, activityKey, KEPT_EVENTS, type ActivityRecord, recordOf, startsOf, summaryOf, toneOf } from '../src/activity.ts';
 import { fakeStore, harness, WORKER } from './harness.ts';
 
 // A worker whose time moves only when a test moves it.
@@ -123,6 +123,41 @@ test('cleared, nothing is written until something happens again; disposed, what 
   await activity.dispose();
   assert.equal(store.writes.length, 2);
   assert.deepEqual((store.writes[1]?.value as ActivityRecord).events.map((event) => event.kind), ['opened']);
+});
+
+test('the record says which model the engine has and what its probe says of it, written once that changes; disposed, even while a write is under way, the last of it is written and nothing after', async () => {
+  const { machine, advance, settle } = clocked();
+  const store = fakeStore();
+  const activity = new Activity(store, machine, WORKER);
+  activity.setReadiness('kokoro-v1.0', { ready: false, reason: 'Downloading Kokoro v1.0 to this worker: 3 of 366 MB.' });
+  await advance(0);
+  assert.deepEqual(recordOf(store.values.get('activity/worker-1')), activity.snapshot());
+  activity.setReadiness('kokoro-v1.0', { ready: false, reason: 'Downloading Kokoro v1.0 to this worker: 3 of 366 MB.' });
+  await advance(300);
+  assert.equal(store.writes.length, 1, 'the same readiness again changes nothing');
+
+  const putJson = store.putJson;
+  let taken: () => void = () => undefined;
+  store.putJson = async (options) => {
+    await new Promise<void>((done) => { taken = done; });
+    return putJson(options);
+  };
+  activity.setReadiness('kokoro-v1.0', { ready: true, reason: '' });
+  await advance(0);
+  activity.setReadiness('kokoro-v1.0', null);
+  const disposing = activity.dispose();
+  taken();
+  store.putJson = putJson;
+  await disposing;
+  assert.deepEqual(store.writes.slice(1).map(({ value }) => (value as ActivityRecord).readiness), [{ ready: true, reason: '' }, null]);
+  activity.record('', 'ready', 'too late');
+  await advance(1000);
+  await settle();
+  assert.equal(store.writes.length, 3);
+
+  assert.equal(recordOf(null), null);
+  assert.equal(recordOf({ events: [] }), null);
+  assert.deepEqual(recordOf({ workerId: 'w', events: [], readiness: 'ready' }), { workerId: 'w', workerName: 'w', model: '', readiness: null, voice: '', updatedAt: 0, events: [] });
 });
 
 test('the panel reads a record: slow steps and failures stand out, each utterance starts at its opening, and the latest is summed up', () => {

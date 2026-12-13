@@ -14,13 +14,45 @@ export interface ActivityEvent {
   audioMs?: number;
 }
 
-// What is kept in the store at activityKey(workerId).
+// What the engine's probe says: ready, or why not and how far it has got.
+export interface Readiness {
+  ready: boolean;
+  reason: string;
+}
+
+// What is kept in the store at activityKey(workerId). model is the id of the
+// model the engine speaks with, or is getting ready; readiness is null once
+// the engine is taken off the worker.
 export interface ActivityRecord {
   workerId: string;
   workerName: string;
+  model: string;
+  readiness: Readiness | null;
   voice: string;
   updatedAt: number;
   events: ActivityEvent[];
+}
+
+const readinessOf = (value: unknown): Readiness | null => {
+  const given = value !== null && typeof value === 'object' ? (value as Partial<Readiness>) : {};
+  return typeof given.ready === 'boolean' ? { ready: given.ready, reason: typeof given.reason === 'string' ? given.reason : '' } : null;
+};
+
+// A record as the store holds it, or null for what is none. One an earlier
+// version wrote names no model and tells no readiness.
+export function recordOf(value: unknown): ActivityRecord | null {
+  if (value === null || typeof value !== 'object') return null;
+  const record = value as Partial<ActivityRecord>;
+  if (typeof record.workerId !== 'string' || !Array.isArray(record.events)) return null;
+  return {
+    workerId: record.workerId,
+    workerName: typeof record.workerName === 'string' ? record.workerName : record.workerId,
+    model: typeof record.model === 'string' ? record.model : '',
+    readiness: readinessOf(record.readiness),
+    voice: typeof record.voice === 'string' ? record.voice : '',
+    updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
+    events: record.events,
+  };
 }
 
 export const ACTIVITY_PREFIX = 'activity/';
@@ -43,9 +75,12 @@ export interface ActivityWorker {
 // WRITE_EVERY_MS and only once something changed. Nothing here throws.
 export class Activity {
   private events: ActivityEvent[] = [];
+  private model = '';
+  private readiness: Readiness | null = null;
   private voice = '';
   private changed = false;
-  private writing = false;
+  private closed = false;
+  private writing: Promise<void> | null = null;
   private lastWrite = Number.NEGATIVE_INFINITY;
   private stopTimer: (() => void) | null = null;
   private readonly texts = new WeakMap<ActivityEvent, { chars: number; writes: number; lastAt: number }>();
@@ -118,6 +153,14 @@ export class Activity {
     this.touch();
   }
 
+  // The model the engine speaks with, and what its probe says of it.
+  setReadiness(model: string, readiness: Readiness | null): void {
+    if (model === this.model && readiness?.ready === this.readiness?.ready && readiness?.reason === this.readiness?.reason) return;
+    this.model = model;
+    this.readiness = readiness;
+    this.touch();
+  }
+
   // Forgets everything, as when the panel cleared this worker's activity;
   // nothing is written until something happens again.
   clear(): void {
@@ -132,13 +175,15 @@ export class Activity {
     } catch {
       // The worker's id stands in for a name it could not give.
     }
-    return { workerId: this.worker.id, workerName, voice: this.voice, updatedAt: this.machine.now(), events: this.events.map((event) => ({ ...event })) };
+    return { workerId: this.worker.id, workerName, model: this.model, readiness: this.readiness, voice: this.voice, updatedAt: this.machine.now(), events: this.events.map((event) => ({ ...event })) };
   }
 
-  // Writes what changed now, and answers once it is written.
+  // Writes what changed, answers once it is written, and writes nothing more.
   async dispose(): Promise<void> {
+    this.closed = true;
     this.stopTimer?.();
     this.stopTimer = null;
+    await this.writing;
     await this.write();
   }
 
@@ -148,7 +193,7 @@ export class Activity {
   }
 
   private schedule(): void {
-    if (this.stopTimer !== null || this.writing) return;
+    if (this.closed || this.stopTimer !== null || this.writing !== null) return;
     const wait = Math.max(0, this.lastWrite + WRITE_EVERY_MS - this.machine.now());
     this.stopTimer = this.machine.later(wait, () => {
       this.stopTimer = null;
@@ -158,19 +203,23 @@ export class Activity {
 
   // A write that fails is tried again with the next change.
   private async write(): Promise<void> {
-    if (!this.changed || this.writing) return;
+    if (!this.changed || this.writing !== null) return;
     this.changed = false;
-    this.writing = true;
     this.lastWrite = this.machine.now();
-    let written = false;
+    this.writing = this.put().then((written) => {
+      this.writing = null;
+      if (!written) this.changed = true;
+      else if (this.changed) this.schedule();
+    });
+    await this.writing;
+  }
+
+  private async put(): Promise<boolean> {
     try {
-      written = (await this.store.putJson({ key: this.key, value: this.snapshot() })).ok;
+      return (await this.store.putJson({ key: this.key, value: this.snapshot() })).ok;
     } catch {
-      written = false;
+      return false;
     }
-    this.writing = false;
-    if (!written) this.changed = true;
-    else if (this.changed) this.schedule();
   }
 }
 
