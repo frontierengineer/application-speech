@@ -117,7 +117,8 @@ a link as "a link"; and Markdown's marks dropped. Then each word is said
 3. **As the lexicon has it.**
 4. **As the plural, tense or possessive** of a word one of those has.
 5. **Letter by letter**, for up to five capitals that are none of those.
-6. **As the words it is made of**: "OpenCode", "worktree".
+6. **As the words it is made of**: "OpenCode", "worktree". One that begins or
+   ends as compounds do not, as "interprocess" and "Bradford", is not cut so.
 7. **Letter by letter**, for what has no vowel, as "tsx".
 8. **As the lexicon says words spelled like it** (`src/letters.ts`). Each run of
    letters it shares with words in the lexicon says what those letters sound

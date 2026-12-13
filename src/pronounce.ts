@@ -17,8 +17,11 @@ const VOWEL_LAST = /[əæaAɑɔɛɪɒiᵻɜIOQuYʌʊWɹː]$/;
 const PIECE = 4;
 const SHORT_PIECES = new Set('air app bar bid box bug bus car cat ctl day dev dot end eye fan fix git gun hub ice ink jet job key kit lab law log map max net new non off oil one our out own pad pay pen pin pod pop pre pro raw red run sea set sky sub sum sun tab tag tap tax tie tip top two use van way web win'.split(' '));
 const PIECES = 3;
-// What no compound ends in, as "pluggable" is not "plug gable".
-const ENDING = /(?:able|ability|less|ness|ally|fied|i[sz](?:e|ed|er|es|ing))$/;
+// What no compound ends in, as "pluggable" is not "plug gable", nor is a name
+// said as its parts are: "Bradford" is not "brad ford". And what none begins
+// with, as "interprocess" is not "inter process", nor "reindex" "rein dex".
+const ENDING = /(?:able|ably|ability|less|ness|ment|ally|fully|fied|ology|ling|lier|nate|land|ford|mouth|shire|i[sz](?:e|ed|er|es|ing))$/;
+const BEGINNING = /^(?:anti|hypo|idem|inter|peri|rein|semi)/;
 // Capitals no longer than this that are no word are an initialism.
 const INITIALS = 5;
 
@@ -146,7 +149,9 @@ export class Pronunciation {
       return null;
     };
     if (/[^s]s$/.test(word)) {
-      const said = stem(word.slice(0, -1), ...(word.endsWith('ies') ? [`${word.slice(0, -3)}y`] : word.endsWith('es') ? [word.slice(0, -2)] : []));
+      // "processes" is of "process", but "caches" of "cache".
+      const shorter = word.endsWith('ies') ? [`${word.slice(0, -3)}y`] : word.endsWith('es') ? [word.slice(0, -2)] : [];
+      const said = word.endsWith('sses') ? stem(...shorter, word.slice(0, -1)) : stem(word.slice(0, -1), ...shorter);
       if (said !== null) return this.plural(said);
     }
     const ending = /(?:ed|ing)$/.exec(word)?.[0];
@@ -195,7 +200,7 @@ export class Pronunciation {
   // screen" is not "fulls creen", and of those the ones whose shortest is
   // longest. Null when it is none.
   private pieces(word: string): string | null {
-    if (ENDING.test(word)) return null;
+    if (ENDING.test(word) || BEGINNING.test(word)) return null;
     const plurals = (pieces: readonly string[]): number => pieces.slice(0, -1).filter((piece) => /[^s]s$/.test(piece)).length;
     const shortest = (pieces: readonly string[]): number => Math.min(...pieces.map((piece) => piece.length));
     const better = (one: readonly string[], other: readonly string[]): boolean => (one.length - other.length || plurals(one) - plurals(other) || shortest(other) - shortest(one)) < 0;

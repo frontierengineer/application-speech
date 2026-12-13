@@ -5,7 +5,7 @@ import { Pronunciation } from '../src/pronounce.ts';
 
 // Kokoro's own words for these, as its lexicons have them.
 const letters = { b: 'bˈi', c: 'sˈi', d: 'dˈi', e: 'ˈi', f: 'ˈɛf', g: 'ʤˈi', h: 'ˈAʧ', i: 'ˈI', j: 'ʤˈA', k: 'kˈA', l: 'ˈɛl', m: 'ˈɛm', n: 'ˈɛn', o: 'ˈO', p: 'pˈi', q: 'kjˈu', r: 'ˈɑɹ', s: 'ˈɛs', t: 'tˈi', u: 'jˈu', v: 'vˈi', w: 'dˈʌbᵊlju', x: 'ˈɛks', y: 'wˈI', z: 'zˈi' };
-const AMERICAN = { ...letters, a: 'A', the: 'ði', to: 'tu', is: 'ɪz', owner: 'ˈOnəɹ', file: 'fˈIl', said: 'sˈɛd', go: 'ɡˌO', deploy: 'dəplˈY', create: 'kɹiˈAt', complete: 'kəmplˈit', mention: 'mˈɛnʧən', box: 'bˈɑks', ship: 'ʃˈɪp', carry: 'kˈæɹi', carrying: 'kˈæɹiɪŋ', store: 'stˈɔɹ', sing: 'sˈɪŋ', singe: 'sˈɪnʤ', firework: 'fˈIəɹwˌɜɹk', work: 'wˈɜɹk', tree: 'tɹˈi', full: 'fˈʊl', screen: 'skɹˈin', fulls: 'fˈʊlz', open: 'ˈOpᵊn', code: 'kˈOd', git: 'ɡˈɪt', hub: 'hˈʌb', that: 'ðæt', id: 'ˈɪd', us: 'ˌʌs', plan: 'plˈæn', frontier: 'fɹˌʌntˈɪɹ' };
+const AMERICAN = { ...letters, a: 'A', the: 'ði', to: 'tu', is: 'ɪz', owner: 'ˈOnəɹ', file: 'fˈIl', said: 'sˈɛd', go: 'ɡˌO', deploy: 'dəplˈY', create: 'kɹiˈAt', complete: 'kəmplˈit', mention: 'mˈɛnʧən', box: 'bˈɑks', ship: 'ʃˈɪp', carry: 'kˈæɹi', carrying: 'kˈæɹiɪŋ', store: 'stˈɔɹ', sub: 'sˈʌb', process: 'pɹˈɑsˌɛs', sing: 'sˈɪŋ', singe: 'sˈɪnʤ', firework: 'fˈIəɹwˌɜɹk', work: 'wˈɜɹk', tree: 'tɹˈi', full: 'fˈʊl', screen: 'skɹˈin', fulls: 'fˈʊlz', open: 'ˈOpᵊn', code: 'kˈOd', git: 'ɡˈɪt', hub: 'hˈʌb', that: 'ðæt', id: 'ˈɪd', us: 'ˌʌs', plan: 'plˈæn', frontier: 'fɹˌʌntˈɪɹ' };
 const BRITISH = { ...letters, create: 'kɹɪˈAt', store: 'stˈɔː', box: 'bˈɒks' };
 const us = new Pronunciation('us', new Map(Object.entries(AMERICAN)));
 const gb = new Pronunciation('gb', new Map(Object.entries(BRITISH)));
@@ -48,6 +48,14 @@ test('a compound of known words is said as one, its first word stressed', () => 
   says('OpenCode', 'ˈOpᵊnkˌOd');
   says('GitHub', 'ɡˈɪthˌʌb');
   says('frontierctl', 'fɹˌʌntˈɪɹkəntɹˌOl');
+  says('subprocesses', 'sˈʌbpɹˌɑsˌɛsᵻz');
+});
+
+test('a word that only looks like a compound is not said as the words it could be cut into', () => {
+  const lexicon = new Map(Object.entries({ ...letters, inter: 'ɪntˈɜɹ', process: 'pɹˈɑsˌɛs', interact: 'ˌɪntəɹˈækt', interfere: 'ˌɪntəɹfˈɪɹ', brad: 'bɹˈæd', ford: 'fˈɔɹd', bradley: 'bɹˈædli', hartford: 'hˈɑɹtfəɹd', oxford: 'ˈɑksfəɹd' }));
+  const heard = new Pronunciation('us', lexicon);
+  assert.match(heard.of('interprocess'), /ntəɹpɹ/);
+  assert.match(heard.of('Bradford'), /^bɹˈædfəɹd$/);
 });
 
 test('an initialism is said letter by letter, its last letter stressed, and so are its plural and a word with no vowel', () => {
@@ -86,5 +94,7 @@ test('a word no lexicon has is said as the words spelled like it are', () => {
   assert.equal(heard.say('phope'), 'fˈOp');
   assert.equal(heard.say('lotion'), 'lˈOʃən');
   assert.equal(heard.say('lotion', (word) => word === 'lotion'), 'lˈɑʃən', 'it is not told a word it is to say unheard');
+  const vowels = new Letters(new Map(Object.entries({ jubilee: 'ʤˈubəlˌi', kay: 'kˈA', kayak: 'kˈIˌæk', kayaker: 'kˈIˌækəɹ', playlist: 'plˈAlˌɪst' })));
+  assert.equal(vowels.say('kaylee'), 'kˈAlˌi', 'vowels written together are not all silent');
   assert.match(heard.say('zzuqk'), /ˈʌ/, 'letters no word has together make their usual sounds');
 });

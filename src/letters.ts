@@ -11,9 +11,11 @@ const SOUNDS: Record<string, string> = {
   j: 'ʤ h j ʒ', k: 'k', l: 'l ᵊ', m: 'm ᵊ', n: 'n ŋ ᵊ', o: 'ɑ ɒ ə O Q ɔ ɔː u uː Y ʌ ʊ ᵊ ɜ ɜː W w', p: 'p f', q: 'k', r: 'ɹ ə ɜː', s: 's z ʒ ʃ', t: 't ɾ ʧ ʃ θ ð ʔ',
   u: 'ʌ u uː ə W w ɜ ɜː ʊ ᵊ j ɪ', v: 'v f', w: 'w W ɔ ɔː u uː v', x: 'ks kz ɡz kʃ z', y: 'i I ɪ j ə A', z: 'z s ʒ t',
 };
+const SPOKEN = /[aeiouy]/;
 const SILENT = 1.5;
 const TWO = 3;
 const UNUSUAL = 10;
+const UNHEARD = Math.log(0.05);
 
 // What a run of letters has to reach to settle a letter's sound, and how many
 // of the words that share it are heard.
@@ -134,26 +136,33 @@ export class Letters {
     follows.forEach((after, letter) => {
       if (after.size === 0) after.set('', new Map([[(SOUNDS[word[letter] ?? ''] ?? '').split(' ')[0] ?? '', 1]]));
     });
-    return stressed(likeliest(follows));
+    return stressed(likeliest(follows, word));
   }
 }
 
 // The run of sounds that agree best with one another, one for each letter.
-function likeliest(follows: readonly Map<string, Map<string, number>>[]): string[] {
-  let paths = new Map<string, { score: number; path: string[] }>([['', { score: 0, path: [] }]]);
-  for (const after of follows) {
+// Vowels written together are seldom all silent, but for an e alone.
+function likeliest(follows: readonly Map<string, Map<string, number>>[], word: string): string[] {
+  let paths = new Map<string, { before: string; silent: string; score: number; path: string[] }>([['', { before: '', silent: '', score: 0, path: [] }]]);
+  for (const [letter, after] of follows.entries()) {
     const total = new Map<string, number>();
     for (const said of after.values()) for (const [sound, weight] of said) total.set(sound, (total.get(sound) ?? 0) + weight);
     const all = [...total.values()].reduce((sum, weight) => sum + weight, 0);
-    const next = new Map<string, { score: number; path: string[] }>();
-    for (const [before, { score, path }] of paths) {
+    const spelled = word[letter] ?? '';
+    const last = !SPOKEN.test(word[letter + 1] ?? '');
+    const next: typeof paths = new Map();
+    for (const { before, silent, score, path } of paths.values()) {
       const said = after.get(before);
       const here = said === undefined ? 0 : [...said.values()].reduce((sum, weight) => sum + weight, 0);
       for (const [sound, weight] of total) {
         const alone = weight / all;
         const together = here > 0 ? (said?.get(sound) ?? 0) / here : alone;
-        const reached = score + Math.log(0.5 * together + 0.5 * alone + 1e-6);
-        if (reached > (next.get(sound)?.score ?? -Infinity)) next.set(sound, { score: reached, path: [...path, sound] });
+        // The vowels written up to here, while none of them is heard.
+        const unheard = !SPOKEN.test(spelled) ? '' : sound !== '' ? '-' : silent === '-' ? '-' : `${silent}${spelled}`;
+        const mute = last && unheard !== '' && unheard !== '-' && unheard !== 'e';
+        const reached = score + Math.log(0.5 * together + 0.5 * alone + 1e-6) + (mute ? UNHEARD : 0);
+        const key = `${sound} ${unheard}`;
+        if (reached > (next.get(key)?.score ?? -Infinity)) next.set(key, { before: sound, silent: unheard, score: reached, path: [...path, sound] });
       }
     }
     paths = next;
