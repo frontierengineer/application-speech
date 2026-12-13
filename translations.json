@@ -32,7 +32,7 @@
     "panel.when": "When",
     "readiness.away": "{worker} is not connected.",
     "readiness.label": "How far each worker has got with the model",
-    "readiness.none": "How far each worker Kokoro is placed on has got with the model shows here. Place it on one in Workers, Speech.",
+    "readiness.none": "How far each worker Kokoro is placed on has got with the model shows here. Place it on one in the Speech tab of Settings.",
     "readiness.not_ready": "{worker}: {reason}",
     "readiness.read_failed": "How far the workers have got could not be read: {reason}",
     "readiness.ready": "{worker}: {model} is ready.",

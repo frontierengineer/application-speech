@@ -218,7 +218,7 @@ test('another model brings its own voices, each model keeps the one last picked 
   await tell(null);
   await page.waitForFunction(`document.querySelector('.readiness [data-worker="worker-1"]') === null`);
   await page.evaluate(`window.fake.change('activity/worker-2', undefined)`);
-  await textIs(page, '.readiness', 'How far each worker Kokoro is placed on has got with the model shows here. Place it on one in Workers, Speech.');
+  await textIs(page, '.readiness', 'How far each worker Kokoro is placed on has got with the model shows here. Place it on one in the Speech tab of Settings.');
 });
 
 test('the sample speaks exactly what its field holds, in the form\'s voice, its button stopping it while it plays, and keeps the text on this surface alone', { skip }, async () => {
@@ -231,7 +231,7 @@ test('the sample speaks exactly what its field holds, in the form\'s voice, its 
   assert.equal(await page.evaluate(`document.querySelector('textarea[name="sample"]').compareDocumentPosition(document.querySelector('button.play')) & Node.DOCUMENT_POSITION_FOLLOWING`), 4, 'the field is above its button');
 
   await play.click();
-  await textIs(page, '.sample-status', 'The sample could not be spoken: No speech synthesizer is placed. Place one on a worker in Workers, Speech.');
+  await textIs(page, '.sample-status', 'The sample could not be spoken: No speech synthesizer is placed. Place one on a worker in the Speech tab of Settings.');
   assert.equal(await page.evaluate(`document.querySelector('.sample-status').dataset.tone`), 'danger');
   assert.equal(await textOf(page, 'button.play'), 'Play a sample');
 

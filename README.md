@@ -11,7 +11,7 @@ is published from.
 It offers one Speech Synthesizer, **Kokoro**, which speaks English with the
 model chosen on its configuration view, Kokoro v1.0 in full precision unless
 another is: 28 voices, 20 American and 8 British, with Heart first. A person
-places it on a worker, and sets it as the main one, in Workers, Speech.
+places it on a worker, and sets it as the main one, in the Speech tab of Settings.
 
 ## Models
 
@@ -38,7 +38,7 @@ Left out, as each was tried with the sherpa-onnx this Application pins:
 ## What it does
 
 From the moment it is placed on a worker, it gets the chosen model ready
-there, and its readiness in Workers, Speech says how far it has got:
+there, and its readiness in the Speech tab of Settings says how far it has got:
 
 1. **Installs sherpa-onnx**, the runtime that runs the model, at the version
    this Application pins (`SHERPA_ONNX_VERSION` in `src/runtime.ts`). Its

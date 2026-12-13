@@ -2,7 +2,7 @@
   "id": "github.com/frontierengineer/application-speech",
   "title": "Speech",
   "color": "#f97316",
-  "description": "Speaks text aloud on your own workers, with nothing sent anywhere else: Kokoro speaks English in 28 voices, with a choice of models. Place it on a worker in Workers, Speech; it downloads its model there the first time, about 366 MB, or 155 MB for the smaller one.",
+  "description": "Speaks text aloud on your own workers, with nothing sent anywhere else: Kokoro speaks English in 28 voices, with a choice of models. Place it on a worker in the Speech tab of Settings; it downloads its model there the first time, about 366 MB, or 155 MB for the smaller one.",
   "surface": {
     "panels": [
       {

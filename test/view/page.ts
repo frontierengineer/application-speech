@@ -31,7 +31,7 @@ const fake = (): { fake: Fake; context: unknown } => {
     held: false,
     toasts: [],
     refused: {},
-    speaking: { ok: false, unavailable: true, message: 'No speech synthesizer is placed. Place one on a worker in Workers, Speech.' },
+    speaking: { ok: false, unavailable: true, message: 'No speech synthesizer is placed. Place one on a worker in the Speech tab of Settings.' },
     change(key, value) {
       if (value === undefined) state.values.delete(key);
       else state.values.set(key, JSON.parse(JSON.stringify(value)));
