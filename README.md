@@ -144,8 +144,8 @@ model lacks gives way to the model's own of the same accent.
 
 ## Settings
 
-The configuration view, on Speech's detail view, keeps the settings in the
-store at `settings/speech` as JSON. Every worker's Kokoro reads them when it
+The configuration view, opened from Speech's row in Applications, keeps the
+settings in the store at `settings/speech` as JSON. Every worker's Kokoro reads them when it
 mounts and follows each change, and each utterance speaks with the settings
 of the moment it opened (`src/settings.ts`).
 
