@@ -124,6 +124,28 @@ const stored = (page: Page) => page.evaluate<unknown>(`window.fake.values.get('s
 const toasts = (page: Page) => page.evaluate<unknown[]>(`window.fake.toasts`);
 const voices = (page: Page) => page.evaluate<unknown>(`[...document.querySelectorAll('select[name="voice"] optgroup')].map((group) => [group.label, group.children.length, group.children[0].textContent])`);
 
+const boxOf = (page: Page, selector: string) => page.evaluate<{ left: number; right: number; top: number; bottom: number }>(`(({ left, right, top, bottom }) => ({ left, right, top, bottom }))(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect())`);
+
+test('the settings stand on the left and the sample on the right over the whole width, the sample staying in sight as the settings scroll, and one under the other where it is narrow', { skip }, async () => {
+  for (const width of [1100, 800]) {
+    const page = await open('light', 'window.mountConfiguration()', { width, height: 480 });
+    await page.locator('.readiness [data-worker="worker-1"]').waitFor();
+    if (shots) await page.screenshot({ path: join(shots, `configuration-${width}.png`) });
+    const [settings, sample] = [await boxOf(page, 'form.settings'), await boxOf(page, '.sample')];
+    assert.ok(settings.right < sample.left, `at ${width} the sample starts right of the settings`);
+    assert.ok(settings.left <= 24 && sample.right >= width - 24 - 15, `at ${width} both together fill the width`);
+    assert.equal(await page.evaluate(`document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth`), 0, `at ${width} nothing is wider than the view`);
+    assert.ok(settings.bottom > 480, 'the settings are longer than the view');
+    await page.evaluate(`document.scrollingElement.scrollTo(0, document.scrollingElement.scrollHeight)`);
+    const scrolled = await boxOf(page, '.sample');
+    assert.ok(scrolled.top >= 0 && scrolled.bottom <= 480, `at ${width} the whole sample shows with the last setting`);
+  }
+  const narrow = await open('light', 'window.mountConfiguration()', { width: 700, height: 480 });
+  await narrow.locator('.readiness [data-worker="worker-1"]').waitFor();
+  const [settings, sample] = [await boxOf(narrow, 'form.settings'), await boxOf(narrow, '.sample')];
+  assert.ok(sample.top > settings.bottom && sample.left === settings.left, 'narrow, the sample is under the settings');
+});
+
 test('the configuration view shows the saved settings, saves what is chosen and restores the defaults', { skip }, async () => {
   const page = await open('dark', `window.mountConfiguration({ voice: 'bm_george', speed: 1.26, firstPhraseEarly: false, threads: 2 })`);
   await page.waitForFunction(`document.querySelector('select[name="voice"]').value === 'bm_george'`);
@@ -218,7 +240,7 @@ test('another model brings its own voices, each model keeps the one last picked 
   await tell(null);
   await page.waitForFunction(`document.querySelector('.readiness [data-worker="worker-1"]') === null`);
   await page.evaluate(`window.fake.change('activity/worker-2', undefined)`);
-  await textIs(page, '.readiness', 'How far each worker Kokoro is placed on has got with the model shows here. Place it on one in the Speech tab of Settings.');
+  await textIs(page, '.readiness', 'How far each worker has got with the model shows here. Choose Speech in the Speech tab of Settings to run it on one.');
 });
 
 test('the sample speaks exactly what its field holds, in the form\'s voice, its button stopping it while it plays, and keeps the text on this surface alone', { skip }, async () => {
@@ -227,7 +249,7 @@ test('the sample speaks exactly what its field holds, in the form\'s voice, its 
   const play = page.locator('button.play');
   await page.locator('.readiness [data-worker="worker-1"]').waitFor();
   assert.equal(await page.evaluate(`document.querySelector('textarea[name="sample"]').value`), SAMPLE);
-  assert.equal(await textOf(page, '.sample-hint'), 'Spoken in the voice chosen above, saved or not. The model, the speed and the rest take effect once saved.');
+  assert.equal(await textOf(page, '.sample-hint'), 'Spoken in the chosen voice, saved or not. The model, the speed and the rest take effect once saved.');
   assert.equal(await page.evaluate(`document.querySelector('textarea[name="sample"]').compareDocumentPosition(document.querySelector('button.play')) & Node.DOCUMENT_POSITION_FOLLOWING`), 4, 'the field is above its button');
 
   await play.click();

@@ -11,7 +11,7 @@ is published from.
 It offers one Speech Synthesizer, **Kokoro**, which speaks English with the
 model chosen on its configuration view, Kokoro v1.0 in full precision unless
 another is: 28 voices, 20 American and 8 British, with Heart first. A person
-places it on a worker, and sets it as the main one, in the Speech tab of Settings.
+chooses it, and the worker it runs on, in the Speech tab of Settings.
 
 ## Models
 
@@ -37,7 +37,7 @@ Left out, as each was tried with the sherpa-onnx this Application pins:
 
 ## What it does
 
-From the moment it is placed on a worker, it gets the chosen model ready
+From the moment it runs on a worker, it gets the chosen model ready
 there, and its readiness in the Speech tab of Settings says how far it has got:
 
 1. **Installs sherpa-onnx**, the runtime that runs the model, at the version
@@ -64,8 +64,8 @@ Choosing another model starts over from step 2 for it: until it is ready,
 readiness says what it is doing, how much it has downloaded among it, and a
 new utterance answers Unavailable with that, while one already open goes on
 with the model it opened with. Speech does not go on with the old model
-meanwhile, since a probe that answers ready hides its reason from Workers,
-Speech. The old model's files stay until the new one is ready.
+meanwhile, since a probe that answers ready hides its reason from Settings.
+The old model's files stay until the new one is ready.
 
 ## How it speaks
 
@@ -166,8 +166,10 @@ worker: 120 of 326 MB", then that it is ready.
 What came of saving the settings is said in a toast. Settings that could not be
 read are said in the view, until they are.
 
-**Play a sample** speaks exactly what the field above it holds, through the
-surface's speech synthesis, which reaches the main synthesizer; while it plays,
+The sample stands beside the settings and stays in sight as they scroll, or
+under them where the view is narrower than 720 pixels. **Play a sample** speaks
+exactly what the field above it holds, through the
+surface's speech synthesis, which reaches the synthesizer chosen in Settings; while it plays,
 the button stops it. It speaks in the voice chosen in the form, saved or not.
 The model, the speed and the rest take effect once saved, so a voice of a model
 not saved yet waits for that. The field starts with a name, a number, a
