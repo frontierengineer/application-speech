@@ -258,6 +258,29 @@ test('an utterance whose audio is not taken says it stopped early, and how many 
   assert.deepEqual(ended.map((event) => event.detail.replace(/[\d.]+ s of/, 'N s of')), ['1 of 3 pieces spoken, N s of audio, stopped early']);
 });
 
+test('a reply begun while a long one is being spoken is heard before the long one is over, and the long one never breaks off', async () => {
+  const h = harness();
+  h.sherpa.renderMs = 20;
+  const { createAsync } = h.sherpa.OfflineTts;
+  h.sherpa.OfflineTts.createAsync = async (config) => {
+    const tts = await createAsync(config);
+    return { ...tts, generateAsync: async (request) => ({ ...(await tts.generateAsync(request)), samples: new Float32Array(24 * 150).fill(0.25) }) };
+  };
+  const engine = await ready(h);
+  const [long, short]: [Uint8Array[], Uint8Array[]] = [[], []];
+  const first = await opened(engine, long);
+  const second = await opened(engine, short);
+  await first.write('One. Two. Three. One. Two. Three. One. Two. Three. ');
+  await second.write('Hello there. ');
+  await second.flush();
+  await eventually('the short one is heard', () => short.length === 1);
+  assert.ok(long.length < 5, `the long one had spoken ${long.length} of 9 sentences`);
+  await Promise.all([first.end(), second.end()]);
+  await engine.dispose?.();
+  assert.equal(long.length, 9);
+  assert.equal(activityOf(h)?.events.some(({ kind }) => kind === 'underrun'), false);
+});
+
 test('an unknown voice and another language are refused, naming the field, and until Kokoro is ready it answers Unavailable saying why', async () => {
   const engine = await ready(harness());
   const publish = async () => ({ ok: true as const, value: undefined });

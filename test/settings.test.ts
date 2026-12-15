@@ -22,7 +22,7 @@ test('speed is held from 0.5 to 2, threads from 0 to 16 and whole, and a voice K
   assert.equal(settingsOf({ threads: 99 }).threads, 16);
   assert.equal(settingsOf({ threads: 2.6 }).threads, 3);
   assert.equal(settingsOf({ voice: 'zf_xiaobei' }).voice, 'af_heart');
-  assert.equal(threadsFor(settingsOf({ threads: 0 }), 24), 4);
+  assert.equal(threadsFor(settingsOf({ threads: 0 }), 24), 8);
   assert.equal(threadsFor(settingsOf({ threads: 0 }), 2), 1);
   assert.equal(threadsFor(settingsOf({ threads: 6 }), 2), 6);
 });

@@ -42,5 +42,6 @@ export function settingsOf(value: unknown, models: readonly Model[] = MODELS): S
 }
 
 // The threads Kokoro renders with on a worker with this many cores: the
-// setting's, else one fewer than the cores, at most 4.
-export const threadsFor = (settings: Settings, cores: number): number => (settings.threads > 0 ? settings.threads : Math.max(1, Math.min(4, cores - 1)));
+// setting's, else one fewer than the cores, at most 8: past 8 a sentence comes
+// no sooner.
+export const threadsFor = (settings: Settings, cores: number): number => (settings.threads > 0 ? settings.threads : Math.max(1, Math.min(8, cores - 1)));

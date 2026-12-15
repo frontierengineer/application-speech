@@ -3,17 +3,17 @@ import { join } from 'node:path';
 import type { Activity } from './activity.ts';
 import { type Machine, messageOf } from './machine.ts';
 import type { Model } from './models.ts';
-import { Serial } from './preparing.ts';
 import { Pronunciation } from './pronounce.ts';
 import type { Sherpa, Tts } from './runtime.ts';
+import { Turns } from './turns.ts';
 import type { Accent } from './voices.ts';
 
 // A model loaded, and how an accent says each word.
 export interface Speaker {
   tts: Tts;
   pronunciation: Pronunciation;
-  // Kokoro speaks one sentence at a time, for every utterance on this worker.
-  speaking: Serial;
+  // Whose sentence Kokoro speaks next, of every utterance on this worker.
+  turns: Turns;
 }
 
 export type Loaded = { ok: true; speaker: Speaker } | { ok: false; reason: string };
@@ -49,17 +49,18 @@ export interface SpeakersOptions {
 export class Speakers {
   private model: Promise<Tts> | null = null;
   private readonly accents = new Map<Accent, Promise<Pronunciation>>();
-  private readonly speaking = new Serial();
+  private readonly turns: Turns;
   private readonly options: SpeakersOptions;
 
   constructor(options: SpeakersOptions) {
     this.options = options;
+    this.turns = new Turns(options.machine.now);
   }
 
   async of(accent: Accent): Promise<Loaded> {
     try {
       const [tts, pronunciation] = await Promise.all([this.loaded(), this.lexicon(accent)]);
-      return { ok: true, speaker: { tts, pronunciation, speaking: this.speaking } };
+      return { ok: true, speaker: { tts, pronunciation, turns: this.turns } };
     } catch (thrown) {
       return { ok: false, reason: messageOf(thrown) };
     }

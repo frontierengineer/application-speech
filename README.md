@@ -85,6 +85,13 @@ list end none.
 - `cancel()` drops every sentence still waiting. The one being rendered is
   rendered to its end and then dropped, and the next utterance waits for it:
   sherpa-onnx has no way to stop within a sentence.
+- One engine speaks for every surface that uses the worker, a sentence at a
+  time, and faster than it is heard. So while a long reply plays on one surface,
+  a reply on another is begun as soon as the long one has a couple of sentences
+  to spare, rather than once it is over (`src/turns.ts`). Where the worker is too
+  slow for all of them, the one that began first is spoken without a break and
+  the others wait, since a reply that keeps breaking off is worse to hear than
+  one that starts late.
 - Text that runs on with no sentence's end is spoken once it has more than 400
   sounds, about 70 words, and a sentence longer than that is said in even parts.
   Either is cut between two words. That is the most sherpa-onnx gives the model
@@ -154,7 +161,7 @@ of the moment it opened (`src/settings.ts`).
 | `model` | `kokoro-v1.0` | The model every worker speaks with, an id in `MODELS`. Another one is got ready as above. |
 | `voice` | `af_heart` | The voice when the caller names none, one of the model's; `''` chooses by language. They are listed American, then British, each female or male. A British voice set here loads the British lexicon at once, so its first utterance does not wait for it. |
 | `speed` | `1` | Kokoro's own pace is 1; from 0.5 to 2, a value outside held to the nearest. |
-| `threads` | `0` | The threads Kokoro renders with; 0 is one fewer than the worker's cores, at most 4. A change loads Kokoro again with them. |
+| `threads` | `0` | The threads Kokoro renders with; 0 is one fewer than the worker's cores, at most 8. A change loads Kokoro again with them. |
 
 A value missing, of the wrong type or out of range is its default or its
 nearest allowed value, and one that is no setting is passed over.

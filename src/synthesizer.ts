@@ -60,6 +60,11 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
   let firstAudioAt: number | null = null;
   let audioMs = 0;
   const spoken: Promise<void>[] = [];
+  const place = speaker.turns.place();
+  const stop = (): void => {
+    stopped = true;
+    speaker.turns.giveUp(place);
+  };
   activity.setVoice(voice.id);
   note('opened', `${voice.title} (${voice.id}), ${model.title}, speed ${settings.speed}`);
 
@@ -73,10 +78,10 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
       firstAudioAt = now;
       const after = now - (firstTextAt ?? openedAt);
       note('first-audio', `first audio after ${after} ms`, { ms: after });
-    } else {
-      const runsOut = firstAudioAt + audioMs;
-      if (now > runsOut && queuedAt < runsOut) note('underrun', `piece ${piece} was ready ${Math.round(now - runsOut)} ms after the audio before it would have run out`, { ms: now - runsOut });
     }
+    const runsOut = place.runsOutAt ?? now;
+    if (now > runsOut && queuedAt < runsOut) note('underrun', `piece ${piece} was ready ${Math.round(now - runsOut)} ms after the audio before it would have run out`, { ms: now - runsOut });
+    place.runsOutAt = Math.max(now, runsOut) + ms;
     audioMs += ms;
     const audio = pcmOf(samples);
     note('published', `piece ${piece}: ${Math.round(ms)} ms of audio, ${audio.length} bytes`, { audioMs: ms });
@@ -88,8 +93,8 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     const piece = pieces;
     const queuedAt = machine.now();
     note('queued', `piece ${piece}: "${shortened(text)}", said ${shortened(sounds)}`);
-    spoken.push(speaker.speaking.run(async () => {
-      if (stopped) return;
+    const speak = async (): Promise<boolean> => {
+      if (stopped) return false;
       const began = machine.now();
       note('rendering', `piece ${piece}${began - queuedAt >= 10 ? `, after waiting ${began - queuedAt} ms for Kokoro` : ''}`);
       // Rendered to its end even when it is cancelled meanwhile: sherpa-onnx
@@ -99,20 +104,23 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
       const renderMs = machine.now() - began;
       const seconds = samples.length / generated.sampleRate;
       note('rendered', `piece ${piece}: ${seconds.toFixed(2)} s of audio${seconds > 0 ? `, real-time factor ${(renderMs / 1000 / seconds).toFixed(2)}` : ''}`, { ms: renderMs, audioMs: seconds * 1000 });
-      if (stopped || samples.length === 0) return;
+      if (stopped || samples.length === 0) return true;
       const published = await input.publish({ audio: made(samples, generated.sampleRate, piece, queuedAt) });
       if (published.ok) taken += 1;
       else audioMs -= seconds * 1000;
-      if (published.ok || stopped) return;
-      stopped = true;
+      if (published.ok || stopped) return true;
+      stop();
       note('error', `the audio was not taken: ${published.message}`);
-    }).catch((thrown: unknown) => {
-      if (stopped) return;
-      stopped = true;
+      return true;
+    };
+    spoken.push(speaker.turns.run(place, sounds.length, () => speak().catch((thrown: unknown) => {
+      if (stopped) return false;
+      stop();
       const message = `Kokoro could not speak: ${messageOf(thrown)}`;
       note('error', message);
       input.fail({ ok: false, message, retriable: true });
-    }));
+      return false;
+    })));
   };
 
   const holding = (): string => (held.trim() === '' ? 'nothing held' : `"${shortened(held.trim())}" held`);
@@ -182,7 +190,7 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     async cancel() {
       stopWaiting();
       if (!over && !cancelled) note('cancel', `${pieces - taken} of ${pieces} pieces not spoken, ${holding()}`);
-      stopped = true;
+      stop();
       cancelled = true;
       held = '';
       await finished();

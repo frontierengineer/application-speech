@@ -71,7 +71,7 @@
     "settings.speed_hint": "1 is Kokoro's own pace, from 0.5 to 2.",
     "settings.speed_value": "{speed}×",
     "settings.threads": "Threads",
-    "settings.threads_hint": "0 chooses for the worker: one fewer than its cores, at most 4. A change loads Kokoro again.",
+    "settings.threads_hint": "0 chooses for the worker: one fewer than its cores, at most 8. A change loads Kokoro again.",
     "settings.voice": "Voice",
     "settings.voice_by_language": "By language: {british} for British English, {american} otherwise",
     "settings.voice_female": "{name}, female",
