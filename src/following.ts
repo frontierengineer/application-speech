@@ -60,8 +60,9 @@ export class Following {
   private hand(held: Followed, follower: Follower, fromMs: number): void {
     const from = fromMs / FRAME_MS;
     const heard: Heard = { frameMs: FRAME_MS, fromMs, loudness: held.loudness.slice(from), bands: held.bands.slice(from), last: held.last };
-    follower.before = follower.before.then(() => follower.publish(heard)).then(() => {
-      if (heard.last) follower.end();
+    follower.before = follower.before.then(() => follower.publish(heard)).then((taken) => {
+      if (!taken.ok) held.followers.delete(follower);
+      else if (heard.last) follower.end();
     });
   }
 
