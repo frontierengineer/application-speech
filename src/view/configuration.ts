@@ -7,6 +7,7 @@ import { type Accent, genderOf, type KokoroVoice, voiceAmong, voiceFor, voiceNam
 import { h, icon, info, style } from './dom.ts';
 import { followRecords } from './records.ts';
 import { css } from './styles.ts';
+import { voiceOf } from './voice.ts';
 
 // Where this surface keeps the sample's text, once a person changed it.
 export const SAMPLE_PREFERENCE = 'sample';
@@ -129,6 +130,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
       tell(sampleStatus, t('sample.stopped'));
     }
   } });
+  const sound = voiceOf(context);
   let playing: { utterance: Utterance | null } | null = null;
   const sampleVoice = (): KokoroVoice | null => {
     const { model, voice: picked } = chosen();
@@ -146,6 +148,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
   const stop = (): void => {
     const stopped = playing;
     playing = null;
+    sound.stop();
     stopped?.utterance?.cancel();
     drawSample();
   };
@@ -161,6 +164,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
     const over = (message: string, tone: 'danger' | null = null): void => {
       if (playing !== own) return;
       playing = null;
+      sound.stop();
       drawSample();
       tell(sampleStatus, message, tone);
     };
@@ -171,8 +175,10 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
       if (playing !== own) return;
       if (event.kind === 'started') {
         heard = true;
+        sound.heard(0, true);
         tell(sampleStatus, unsaved ? t('sample.playing_saved', using) : t('sample.playing'));
-      } else if (event.kind === 'ended' && event.reason === 'failed') over(t('sample.failed', { reason: event.failure.message }), 'danger');
+      } else if (event.kind === 'paused' || event.kind === 'resumed') sound.heard(event.playedMs, event.kind === 'resumed');
+      else if (event.kind === 'ended' && event.reason === 'failed') over(t('sample.failed', { reason: event.failure.message }), 'danger');
       else if (event.kind === 'ended' && event.reason === 'interrupted') over(t('sample.interrupted'));
       else if (event.kind === 'ended') over(t(heard ? 'sample.finished' : 'sample.silent'));
     });
@@ -185,6 +191,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
       return;
     }
     own.utterance = reply.value;
+    void sound.follow(reply.value);
     const written = await reply.value.write(said);
     const ended = written.ok ? await reply.value.end() : written;
     if (ended.ok || playing !== own) return;
@@ -239,7 +246,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
   const sample = h('section', { class: 'settings sample', 'aria-label': t('sample.heading') },
     h('h2', {}, t('sample.heading')),
     h('label', {}, t('sample.text'), sampleText, sampleHint),
-    h('div', { class: 'buttons' }, playButton),
+    h('div', { class: 'buttons' }, playButton, sound.element),
     sampleStatus,
   );
   form.addEventListener('submit', (event) => {

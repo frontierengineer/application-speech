@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Contributions } from '../../application';
 import { bytesOf, DEFAULT_MODEL, modelOf } from '../src/models.ts';
 import { megabytes } from '../src/text.ts';
+import { registration as host } from '../host.ts';
 import { registration as surface } from '../surface.ts';
 import { registration as worker } from '../worker.ts';
 
@@ -12,13 +13,14 @@ const root = new URL('..', import.meta.url).pathname;
 const contributions = JSON.parse(readFileSync(join(root, 'contributions.json'), 'utf8')) as Contributions;
 const translations = JSON.parse(readFileSync(join(root, 'translations.json'), 'utf8')) as Record<string, Record<string, string>>;
 
-test('the panel and the configuration view declared are registered, and so is the synthesizer, and nothing else', () => {
+test('the panel and the configuration view declared are registered, and so are the synthesizer and the methods, and nothing else', () => {
   assert.deepEqual(Object.keys(surface.panels), (contributions.surface?.panels ?? []).map((panel) => panel.id));
   assert.deepEqual(contributions.surface?.configuration, {});
   assert.equal(typeof surface.configuration.mount, 'function');
   assert.deepEqual(Object.keys(surface).sort(), ['configuration', 'panels']);
   assert.ok(contributions.worker?.speechSynthesizer !== undefined);
   assert.deepEqual(Object.keys(worker), ['speechSynthesizer']);
+  assert.deepEqual(Object.keys(host.methods), (contributions.host?.methods ?? []).map((method) => method.id));
   const [panel] = contributions.surface?.panels ?? [];
   assert.equal(panel?.title, 'Speech activity');
   assert.ok((panel?.icon.length ?? 0) > 0);

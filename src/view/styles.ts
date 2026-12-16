@@ -26,6 +26,10 @@ html, body { block-size: 100%; margin: 0; }
 .settings .status:empty, .settings .sample-status:empty { display: none; }
 .sample { position: sticky; inset-block-start: var(--frontier-space-5); display: grid; gap: var(--frontier-space-3); padding: var(--frontier-space-4); border-radius: var(--frontier-radius-large); background: var(--frontier-color-surface); box-shadow: var(--frontier-shadow-raised); }
 .sample > * { margin: 0; min-inline-size: 0; }
+.sample .buttons { align-items: center; justify-content: space-between; }
+.sample .voice { display: flex; align-items: center; gap: 3px; block-size: 2rem; }
+.sample .voice i { inline-size: 4px; block-size: 100%; border-radius: 2px; background: var(--frontier-color-primary); transform: scaleY(calc(0.12 + 0.88 * var(--level, 0))); }
+@media (prefers-reduced-motion: reduce) { .sample .voice { display: none; } }
 .sample textarea { inline-size: 100%; box-sizing: border-box; resize: vertical; }
 @media (max-width: 720px) {
   .configuration { grid-template-columns: minmax(0, 1fr); }

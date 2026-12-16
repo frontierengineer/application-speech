@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Result, StoreChange, Subscription } from '../../application';
+import { Following } from '../src/following.ts';
 import type { Remote } from '../src/files.ts';
 import type { Machine } from '../src/machine.ts';
 import type { Sherpa, Tts } from '../src/runtime.ts';
@@ -97,6 +98,8 @@ export function fakeStore(): FakeStore {
 export interface Harness {
   base: string;
   store: FakeStore;
+  // Speech's own host, which the engine reports its levels to.
+  following: Following;
   machine: Machine;
   sherpa: FakeSherpa;
   served: Map<string, Uint8Array>;
@@ -141,12 +144,22 @@ export function harness(options: { installed?: boolean } = {}): Harness {
     load: () => sherpa,
     collect: () => undefined,
   };
-  return { base, store: fakeStore(), machine, sherpa, served, fetched, directories };
+  return { base, store: fakeStore(), following: new Following(), machine, sherpa, served, fetched, directories };
 }
 
+export const APPLICATION = 'github.com/frontierengineer/application-speech';
 export const WORKER = { id: 'worker-1', title: () => 'Test worker', isConnected: () => true };
 
-export const contextOf = (h: Harness) => ({ directories: h.directories, store: h.store, currentWorker: WORKER }) as never;
+export const contextOf = (h: Harness) => ({
+  applicationId: APPLICATION, directories: h.directories, store: h.store, currentWorker: WORKER,
+  methods: {
+    call: async (applicationId: string, methodId: string, input: Record<string, unknown>) => {
+      if (applicationId !== APPLICATION || methodId !== 'report-levels') throw new Error(`${applicationId} ${methodId} is not the engine's to call`);
+      const answer = h.following.report(JSON.parse(JSON.stringify(input)));
+      return 'ok' in answer ? answer : { ok: true, value: answer };
+    },
+  },
+}) as never;
 
 export async function eventually<T>(what: string, check: () => T | null | undefined | false, ms = 3000): Promise<T> {
   const deadline = Date.now() + ms;

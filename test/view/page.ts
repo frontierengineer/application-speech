@@ -13,6 +13,11 @@ interface Fake {
   spoken: { options: SpeakOptions; text: string[]; cancelled: boolean }[];
   speaking: Result | null;
   held: boolean;
+  // The id an utterance has, undefined on a Frontier that gives none; and what tells its events and its levels.
+  id: string | undefined;
+  followed: { applicationId: string; methodId: string; input: unknown; left: boolean }[];
+  tell(event: UtteranceEvent): void;
+  hear(levels: unknown): void;
   toasts: ToastInput[];
   refused: { read?: string; write?: string };
   change(key: string, value: unknown): void;
@@ -29,6 +34,10 @@ const fake = (): { fake: Fake; context: unknown } => {
     connected: { 'worker-1': true, 'worker-2': true },
     spoken: [],
     held: false,
+    id: 'said-1',
+    followed: [],
+    tell: () => undefined,
+    hear: () => undefined,
     toasts: [],
     refused: {},
     speaking: { ok: false, unavailable: true, message: 'No speech synthesizer is placed. Place one on a worker in the Speech tab of Settings.' },
@@ -76,14 +85,26 @@ const fake = (): { fake: Fake; context: unknown } => {
         return { ok: true, value: undefined };
       },
     },
+    logger: { warn: async () => ({ ok: true, value: undefined }) },
+    methods: {
+      subscribe: async (applicationId: string, methodId: string, input: unknown, handler: (message: unknown) => void) => {
+        const one = { applicationId, methodId, input, left: false };
+        state.followed.push(one);
+        state.hear = handler;
+        return { ok: true, value: { unsubscribe: () => { one.left = true; } } };
+      },
+    },
     speechSynthesis: {
       speak: async (options: SpeakOptions, handler: (event: UtteranceEvent) => void) => {
         if (state.speaking !== null && !state.speaking.ok) return state.speaking;
         const spoken = { options, text: [] as string[], cancelled: false };
         state.spoken.push(spoken);
+        state.tell = handler;
         return {
           ok: true,
           value: {
+            id: state.id,
+            applicationId: 'github.com/acme/any-voice',
             write: async (text: string) => {
               spoken.text.push(text);
               return { ok: true, value: undefined };

@@ -183,6 +183,46 @@ not saved yet waits for that. The field starts with a name, a number, a
 question and an abbreviation; what a person writes there is kept on that
 surface alone, never among the settings.
 
+## How loud an utterance is
+
+A view that moves with the voice, such as a presence on a wall, can follow how
+loud an utterance is while it is heard. `speak()` answers with the utterance's
+`id` and the `applicationId` of whoever speaks it, and Speech has a method for
+them:
+
+```ts
+const said = await context.speechSynthesis.speak({}, (event) => {
+  if (event.kind === 'started') heardFrom(0, true);
+  if (event.kind === 'paused') heardFrom(event.playedMs, false);
+  if (event.kind === 'resumed') heardFrom(event.playedMs, true);
+});
+if (said.ok) {
+  await context.methods.subscribe(said.value.applicationId, 'follow-levels', { id: said.value.id }, ({ frameMs, fromMs, loudness, bands, last }) => {
+    // from fromMs of its audio on, a frame for every frameMs (40) of it
+  });
+}
+```
+
+- Each value is a number from 0, silent, to 1, as loud as Kokoro's voices get,
+  and even steps of it are even steps to the ear. `bands` has 8 for each
+  frame, lowest first, with edges at 80, 200, 400, 700, 1100, 1700, 2600, 4200
+  and 8000 Hz: the first holds the voice's pitch, the last its s and t.
+- The levels come as each sentence is rendered, which is ahead of what is
+  heard. The frame to draw is the one at what has been played, which the
+  utterance's `started`, `paused` and `resumed` events say.
+- The first message is everything so far, so one who comes late misses
+  nothing, and that holds for a while after the utterance is over. The
+  subscription ends after the message whose `last` is true.
+- Another synthesizer need not offer this: its answer is then Unavailable, and
+  a view does without.
+- A Frontier from before utterances had an id gives none, and there is then
+  nothing to follow.
+
+Working the levels out takes 7 ms of one core for each second of speech on an
+Intel Xeon X5670, and they are kept in the memory of Speech's host for the last
+64 utterances, never in the store. The audio itself is never handed on. The
+sample on the configuration view draws its bars this way (`src/view/voice.ts`).
+
 ## Speech activity
 
 The engine records what it does, with timings (`src/activity.ts`): getting

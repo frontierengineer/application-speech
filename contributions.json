@@ -16,6 +16,20 @@
     ],
     "configuration": {}
   },
+  "host": {
+    "methods": [
+      {
+        "id": "follow-levels",
+        "title": "Follow an utterance's levels",
+        "description": "Publishes how loud an utterance is and where in its sound the loudness lies, for a view that moves with the voice. Takes { id: string }, the id that speak() answers with. Each message is { frameMs: number, fromMs: number, loudness: number[], bands: number[][], last: boolean }: from fromMs of the utterance's audio on, a frame for every frameMs of it, with its loudness and its 8 bands, lowest first, each a number from 0, silent, to 1, as loud as the voices get. The first message is everything so far, and they come ahead of what is heard, so keep to the utterance's started, paused and resumed events. Ends after the message whose last is true. Unavailable when Speech has not spoken an utterance with the id lately."
+      },
+      {
+        "id": "report-levels",
+        "title": "Report an utterance's levels",
+        "description": "Called by Speech's own synthesizer as it speaks. Takes { id: string, fromMs: number, loudness: number[], bands: number[][], last: boolean }, the frames that follow those reported before. Answers {}."
+      }
+    ]
+  },
   "worker": {
     "speechSynthesizer": {
       "title": "Kokoro",

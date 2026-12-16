@@ -18,21 +18,22 @@ const LOUDEST_DB = -15;
 const BAND_LOUDEST_DB = [-18, -19, -18, -24, -26, -30, -32, -29] as const;
 const RANGE_DB = 36;
 
-export interface Frames {
+export type Frames = {
   // Where in the utterance's audio the first of them begins.
   fromMs: number;
   // One of each for every FRAME_MS of it.
   loudness: number[];
   bands: number[][];
-}
+};
 
 const scaled = (power: number, loudestDb: number): number => {
   const value = 1 + (10 * Math.log10(power + 1e-12) - loudestDb) / RANGE_DB;
   return Math.round(Math.max(0, Math.min(1, value)) * 100) / 100;
 };
 
-// The power of each frequency of real samples, as many as a power of two.
-function spectrumOf(samples: Float64Array): Float64Array {
+// The power of each frequency of real samples, as many as a power of two;
+// cosines and sines are those of each step of a whole turn of as many.
+function spectrumOf(samples: Float64Array, cosines: Float64Array, sines: Float64Array): Float64Array {
   const size = samples.length;
   const real = new Float64Array(size);
   const imaginary = new Float64Array(size);
@@ -43,10 +44,10 @@ function spectrumOf(samples: Float64Array): Float64Array {
     reversed ^= bit;
   }
   for (let span = 2; span <= size; span *= 2) {
-    const turn = (-2 * Math.PI) / span;
+    const apart = size / span;
     for (let step = 0; step < span / 2; step++) {
-      const cos = Math.cos(turn * step);
-      const sin = Math.sin(turn * step);
+      const cos = cosines[step * apart] ?? 0;
+      const sin = sines[step * apart] ?? 0;
       for (let from = step; from < size; from += span) {
         const to = from + span / 2;
         const r = (real[to] ?? 0) * cos - (imaginary[to] ?? 0) * sin;
@@ -66,6 +67,8 @@ export class Levels {
   private readonly rate: number;
   private readonly size: number;
   private readonly hann: Float64Array;
+  private readonly cosines: Float64Array;
+  private readonly sines: Float64Array;
   // What the powers of a sound add up to when its samples' mean square is 1, so
   // that a band is measured as the whole is.
   private readonly whole: number;
@@ -76,6 +79,8 @@ export class Levels {
     this.rate = rate;
     this.size = 2 ** Math.ceil(Math.log2((rate * FRAME_MS) / 1000));
     this.hann = Float64Array.from({ length: this.size }, (_, at) => 0.5 - 0.5 * Math.cos((2 * Math.PI * at) / this.size));
+    this.cosines = Float64Array.from({ length: this.size / 2 }, (_, at) => Math.cos((-2 * Math.PI * at) / this.size));
+    this.sines = Float64Array.from({ length: this.size / 2 }, (_, at) => Math.sin((-2 * Math.PI * at) / this.size));
     this.whole = this.hann.reduce((sum, each) => sum + each * each, 0) * (this.size / 2);
   }
 
@@ -101,7 +106,7 @@ export class Levels {
   private bandsOf(samples: Float32Array): number[] {
     const offset = (this.size - samples.length) >> 1;
     const windowed = Float64Array.from(this.hann, (weight, at) => weight * (samples[at - offset] ?? 0));
-    const powers = spectrumOf(windowed);
+    const powers = spectrumOf(windowed, this.cosines, this.sines);
     const hz = this.rate / this.size;
     return Array.from({ length: BANDS }, (_, band) => {
       const from = Math.max(1, Math.round((BAND_EDGES[band] ?? 0) / hz));

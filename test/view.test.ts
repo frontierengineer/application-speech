@@ -290,3 +290,31 @@ test('the sample speaks exactly what its field holds, in the form\'s voice, its 
   const kept = await open('light', `window.mountConfiguration(undefined, { sample: 'Mine.' })`);
   assert.equal(await kept.evaluate(`document.querySelector('textarea[name="sample"]').value`), 'Mine.');
 });
+
+test('while the sample plays its bars are as tall as its bands are loud, standing still where its sound pauses, and fall once it is stopped', { skip }, async () => {
+  const page = await open('light', `window.mountConfiguration()`, { width: 560, height: 1240 });
+  const bars = (): Promise<number[]> => page.evaluate(`[...document.querySelectorAll('.voice i')].map((bar) => Number(bar.style.getPropertyValue('--level')))`);
+  await page.evaluate(`Object.assign(window.fake, { speaking: null, held: true })`);
+  await page.locator('button.play').click();
+  await textIs(page, '.sample-status', 'Playing the sample.');
+  assert.deepEqual(await page.evaluate(`window.fake.followed`), [{ applicationId: 'github.com/acme/any-voice', methodId: 'follow-levels', input: { id: 'said-1' }, left: false }]);
+  await page.evaluate(`window.fake.hear({ frameMs: 40, fromMs: 0, loudness: Array(50).fill(0.5), bands: Array.from({ length: 50 }, () => Array(8).fill(0.5)), last: false })`);
+  await page.waitForFunction(`document.querySelector('.voice i').style.getPropertyValue('--level') === '0.500'`);
+  await page.evaluate(`window.fake.tell({ kind: 'paused', playedMs: 60000 })`);
+  assert.deepEqual(await bars(), Array(8).fill(0), 'past the last level there is nothing to draw');
+  await page.evaluate(`window.fake.hear({ frameMs: 40, fromMs: 2000, loudness: [1, 1], bands: [[1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3], Array(8).fill(0)], last: true })`);
+  await page.evaluate(`window.fake.tell({ kind: 'paused', playedMs: 2000 })`);
+  assert.deepEqual(await bars(), [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3]);
+  const drawn = await page.evaluate<{ height: number; colour: string }[]>(`[...document.querySelectorAll('.voice i')].map((bar) => ({ height: Math.round(bar.getBoundingClientRect().height), colour: getComputedStyle(bar).backgroundColor }))`);
+  assert.ok(drawn.every(({ height }, at) => at === 0 || height < (drawn[at - 1]?.height ?? 0)), drawn.map(({ height }) => height).join(' '));
+  assert.ok(drawn.every(({ colour }) => colour !== 'rgba(0, 0, 0, 0)'), 'a bar has a colour of its own');
+  if (shots) await page.screenshot({ path: join(shots, 'sample-bars.png') });
+  await page.locator('button.play').click();
+  assert.deepEqual(await bars(), Array(8).fill(0));
+  assert.equal(await page.evaluate(`window.fake.followed[0].left`), true);
+
+  await page.evaluate(`window.fake.id = undefined`);
+  await page.locator('button.play').click();
+  await textIs(page, '.sample-status', 'Playing the sample.');
+  assert.equal(await page.evaluate(`window.fake.followed.length`), 1, 'a Frontier that gives an utterance no id still plays the sample');
+});

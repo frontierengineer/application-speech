@@ -7,6 +7,7 @@ import type { ActivityRecord } from '../src/activity.ts';
 import type { Remote } from '../src/files.ts';
 import type { Model } from '../src/models.ts';
 import { kokoro } from '../src/synthesizer.ts';
+import type { Heard } from '../src/following.ts';
 import { V1_0, V1_1, type Voices } from '../src/voices.ts';
 import { contextOf, eventually, harness, type Harness, remoteOf } from './harness.ts';
 
@@ -56,7 +57,7 @@ async function ready(h: Harness): Promise<SpeechSynthesizerImplementation> {
 }
 
 async function opened(engine: SpeechSynthesizerImplementation, audio: Uint8Array[], voice: string | null = null, language = 'en-US'): Promise<SpeechSynthesizerStream> {
-  const stream = await engine.open({ voice, language, publish: async ({ audio: piece }) => { audio.push(piece); return { ok: true, value: undefined }; }, fail: (failure) => { throw new Error(`failed: ${failure.message}`); } });
+  const stream = await engine.open({ id: 'said-1', voice, language, publish: async ({ audio: piece }) => { audio.push(piece); return { ok: true, value: undefined }; }, fail: (failure) => { throw new Error(`failed: ${failure.message}`); } });
   assert.ok('write' in stream, `expected a stream, got ${JSON.stringify(stream)}`);
   return stream;
 }
@@ -243,11 +244,38 @@ test('an utterance cancelled while its end waits for audio says once how many pi
   assert.deepEqual(told(second, 'ended'), ['0 of 1 pieces spoken, N s of audio, cancelled']);
 });
 
+test('an utterance is followed by its id as it is spoken, a frame for every 40 ms of the audio published, and its end is told however it ends', async () => {
+  const h = harness();
+  const engine = await ready(h);
+  const follow = async () => {
+    const heard: Heard[] = [];
+    await h.following.follow('said-1', async (message) => { heard.push(message); return { ok: true, value: undefined }; }, () => undefined);
+    return heard;
+  };
+  const audio: Uint8Array[] = [];
+  const stream = await opened(engine, audio);
+  const heard = await follow();
+  await stream.write('Hello there. How are you? ');
+  await stream.end();
+  await eventually('its last levels', () => heard.at(-1)?.last);
+  const frames = heard.flatMap(({ loudness }) => loudness);
+  assert.equal(frames.length, Math.ceil(bytesOf(audio) / 2 / 960));
+  assert.ok(frames.slice(0, -1).every((value) => value === 1), 'the sound of the test is louder than any voice');
+
+  const other = harness();
+  const cut = await opened(await ready(other), []);
+  await cut.write('One. Two. ');
+  await cut.cancel();
+  const told: Heard[] = [];
+  await other.following.follow('said-1', async (message) => { told.push(message); return { ok: true, value: undefined }; }, () => undefined);
+  await eventually('its end', () => told.at(-1)?.last);
+});
+
 test('an utterance whose audio is not taken says it stopped early, and how many pieces were spoken', async () => {
   const h = harness();
   const engine = await ready(h);
   let given = 0;
-  const stream = await engine.open({ voice: null, language: 'en-US', publish: async () => ((given += 1) < 2 ? { ok: true, value: undefined } : { ok: false, message: 'the caller left', retriable: false }), fail: () => undefined });
+  const stream = await engine.open({ id: 'said-1', voice: null, language: 'en-US', publish: async () => ((given += 1) < 2 ? { ok: true, value: undefined } : { ok: false, message: 'the caller left', retriable: false }), fail: () => undefined });
   assert.ok('write' in stream);
   await stream.write('One. Two. Three. ');
   await stream.end();
@@ -284,9 +312,9 @@ test('a reply begun while a long one is being spoken is heard before the long on
 test('an unknown voice and another language are refused, naming the field, and until Kokoro is ready it answers Unavailable saying why', async () => {
   const engine = await ready(harness());
   const publish = async () => ({ ok: true as const, value: undefined });
-  const refused = await engine.open({ voice: 'zf_xiaobei', language: 'en-US', publish, fail: () => undefined });
+  const refused = await engine.open({ id: 'said-1', voice: 'zf_xiaobei', language: 'en-US', publish, fail: () => undefined });
   assert.equal('field' in refused ? refused.field : '', 'voice');
-  assert.deepEqual(await engine.open({ voice: null, language: 'de-DE', publish, fail: () => undefined }), { ok: false, message: 'Kokoro speaks English alone here, not de-DE', retriable: false, field: 'language' });
+  assert.deepEqual(await engine.open({ id: 'said-1', voice: null, language: 'de-DE', publish, fail: () => undefined }), { ok: false, message: 'Kokoro speaks English alone here, not de-DE', retriable: false, field: 'language' });
 
   const offline = harness();
   const waiting = kokoro(contextOf(offline), offline.machine, HERE);
@@ -294,7 +322,7 @@ test('an unknown voice and another language are refused, naming the field, and u
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   const reason = 'Getting Full ready on this worker did not finish: models.test answered 404 for model.onnx. It is tried again in 1 min.';
   assert.deepEqual(await waiting.probe(), { ready: false, reason });
-  assert.deepEqual(await waiting.open({ voice: null, language: 'en', publish, fail: () => undefined }), { ok: false, unavailable: true, message: reason });
+  assert.deepEqual(await waiting.open({ id: 'said-1', voice: null, language: 'en', publish, fail: () => undefined }), { ok: false, unavailable: true, message: reason });
   await waiting.dispose?.();
 });
 
@@ -381,7 +409,7 @@ test('choosing another model gets it ready, saying what it downloads, while an u
   await new Promise((resolve) => { setTimeout(resolve, 20); });
   const reason = 'Getting Int8 ready on this worker did not finish: models.test answered 404 for model.int8.onnx. It is tried again in 1 min.';
   assert.deepEqual(await engine.probe(), { ready: false, reason });
-  assert.deepEqual(await engine.open({ voice: null, language: 'en-US', publish: async () => ({ ok: true, value: undefined }), fail: () => undefined }), { ok: false, unavailable: true, message: reason });
+  assert.deepEqual(await engine.open({ id: 'said-1', voice: null, language: 'en-US', publish: async () => ({ ok: true, value: undefined }), fail: () => undefined }), { ok: false, unavailable: true, message: reason });
   await eventually('the readiness is in the store', () => activityOf(h)?.readiness?.reason === reason && activityOf(h)?.model === INT8.id);
   assert.ok(existsSync(placed(h, FULL, 'model.onnx')), 'the old model stays until the new one is ready');
   await before.write('Hello there.');
@@ -414,7 +442,7 @@ test('the voices follow the model: those it lacks are refused, the saved one bec
   await readied(engine);
   assert.deepEqual(await engine.voices(), [{ id: 'af_maple', title: 'Maple', languages: ['en-US'] }, { id: 'af_sol', title: 'Sol', languages: ['en-US'] }, { id: 'bf_vale', title: 'Vale', languages: ['en-GB'] }]);
   const publish = async () => ({ ok: true as const, value: undefined });
-  assert.deepEqual(await engine.open({ voice: 'af_heart', language: 'en-US', publish, fail: () => undefined }), { ok: false, message: 'Later has no voice af_heart; its voices are af_maple, af_sol, bf_vale', retriable: false, field: 'voice' });
+  assert.deepEqual(await engine.open({ id: 'said-1', voice: 'af_heart', language: 'en-US', publish, fail: () => undefined }), { ok: false, message: 'Later has no voice af_heart; its voices are af_maple, af_sol, bf_vale', retriable: false, field: 'voice' });
   const own = await opened(engine, []);
   await own.write('Hello there.');
   await own.end();

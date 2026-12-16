@@ -7,6 +7,7 @@ import { EARLIER_MODEL, type Model, modelOf, MODELS } from './models.ts';
 import { pcmOf, trimmed } from './pcm.ts';
 import { Preparation, type Prepared, Serial } from './preparing.ts';
 import { ended, parted, sentencesOf } from './sentences.ts';
+import { type Reporting, reporting } from './reporting.ts';
 import { sherpaOnnx } from './runtime.ts';
 import { DEFAULT_SETTINGS, type Settings, SETTINGS_KEY, settingsOf, threadsFor } from './settings.ts';
 import { type Speaker, Speakers } from './speakers.ts';
@@ -42,9 +43,10 @@ interface Spoken {
   input: SpeechSynthesizerOpenInput;
   activity: Activity;
   machine: Machine;
+  levels: Reporting;
 }
 
-function utterance({ model, speaker, voice, settings, input, activity, machine }: Spoken): SpeechSynthesizerStream {
+function utterance({ model, speaker, voice, settings, input, activity, machine, levels }: Spoken): SpeechSynthesizerStream {
   const stream = streamId();
   const note = (kind: string, detail: string, extra: { ms?: number; audioMs?: number } = {}): void => void activity.record(stream, kind, detail, extra);
   const openedAt = machine.now();
@@ -105,7 +107,9 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
       const seconds = samples.length / generated.sampleRate;
       note('rendered', `piece ${piece}: ${seconds.toFixed(2)} s of audio${seconds > 0 ? `, real-time factor ${(renderMs / 1000 / seconds).toFixed(2)}` : ''}`, { ms: renderMs, audioMs: seconds * 1000 });
       if (stopped || samples.length === 0) return true;
-      const published = await input.publish({ audio: made(samples, generated.sampleRate, piece, queuedAt) });
+      const publishing = input.publish({ audio: made(samples, generated.sampleRate, piece, queuedAt) });
+      levels.add(samples);
+      const published = await publishing;
       if (published.ok) taken += 1;
       else audioMs -= seconds * 1000;
       if (published.ok || stopped) return true;
@@ -159,6 +163,7 @@ function utterance({ model, speaker, voice, settings, input, activity, machine }
     await Promise.all(spoken);
     if (over) return;
     over = true;
+    levels.end();
     note('ended', `${taken} of ${pieces} pieces spoken, ${(audioMs / 1000).toFixed(2)} s of audio${cancelled ? ', cancelled' : stopped ? ', stopped early' : ''}`, { ms: machine.now() - openedAt, audioMs });
   };
 
@@ -410,7 +415,7 @@ export function kokoro(context: SpeechSynthesizerContext, machine: Machine, mode
       const loaded = await speakers.of(voice.accent);
       if (!loaded.ok) return { ok: false, unavailable: true, message: loaded.reason };
       spokeYet = true;
-      return utterance({ model, speaker: loaded.speaker, voice, settings: chosen, input, activity, machine });
+      return utterance({ model, speaker: loaded.speaker, voice, settings: chosen, input, activity, machine, levels: reporting(context.methods, context.applicationId, input.id, loaded.speaker.tts.sampleRate) });
     },
     async dispose() {
       disposed = true;
