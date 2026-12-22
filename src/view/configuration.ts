@@ -4,6 +4,7 @@ import { bytesOf, modelOf, MODELS } from '../models.ts';
 import { DEFAULT_SETTINGS, MOST_THREADS, type Settings, SETTINGS_KEY, SPEEDS, settingsOf } from '../settings.ts';
 import { megabytes, text } from '../text.ts';
 import { type Accent, genderOf, type KokoroVoice, voiceAmong, voiceFor, voiceNamed } from '../voices.ts';
+import { watchStore } from '../watching.ts';
 import { h, icon, info, style } from './dom.ts';
 import { followRecords } from './records.ts';
 import { css } from './styles.ts';
@@ -277,9 +278,9 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
   drawReadiness();
   drawSample();
 
-  const watched = context.store.watch('settings/', (change) => {
+  const watched = watchStore(context.store, 'settings/', (change) => {
     if (change.key === SETTINGS_KEY) void load();
-  });
+  }, () => void load());
   const changed = context.workers.onChanged(() => void readWorkers());
   context.lifecycle.onUnmount(() => {
     watched.unsubscribe();

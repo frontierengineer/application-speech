@@ -304,6 +304,12 @@ test('while the sample plays its bars are as tall as its bands are loud, standin
   assert.deepEqual(await page.evaluate(`window.fake.followed`), [{ applicationId: 'github.com/acme/any-voice', methodId: 'follow-levels', input: { id: 'said-1' }, left: false }]);
   await page.evaluate(`window.fake.hear({ frameMs: 40, fromMs: 0, loudness: Array(50).fill(0.5), bands: Array.from({ length: 50 }, () => Array(8).fill(0.5)), last: false })`);
   await page.waitForFunction(`document.querySelector('.voice i').style.getPropertyValue('--level') === '0.500'`);
+  await page.evaluate(`window.fake.lose({ ok: false, message: 'The connection dropped.', retriable: true })`);
+  await page.waitForFunction(`window.fake.followed.length === 2`);
+  await page.evaluate(`window.fake.hear({ frameMs: 40, fromMs: 0, loudness: Array(50).fill(0.25), bands: Array.from({ length: 50 }, () => Array(8).fill(0.25)), last: false })`);
+  await page.evaluate(`window.fake.tell({ kind: 'paused', playedMs: 1000 })`);
+  assert.deepEqual(await bars(), Array(8).fill(0.25), 'levels followed again after a loss take the place of those before, from where they say');
+  await page.evaluate(`window.fake.lose({ ok: false, message: 'The utterance is over.', retriable: false })`);
   await page.evaluate(`window.fake.tell({ kind: 'paused', playedMs: 60000 })`);
   assert.deepEqual(await bars(), Array(8).fill(0), 'past the last level there is nothing to draw');
   await page.evaluate(`window.fake.hear({ frameMs: 40, fromMs: 2000, loudness: [1, 1], bands: [[1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3], Array(8).fill(0)], last: true })`);
@@ -315,10 +321,10 @@ test('while the sample plays its bars are as tall as its bands are loud, standin
   if (shots) await page.screenshot({ path: join(shots, 'sample-bars.png') });
   await page.locator('button.play').click();
   assert.deepEqual(await bars(), Array(8).fill(0));
-  assert.equal(await page.evaluate(`window.fake.followed[0].left`), true);
+  assert.equal(await page.evaluate(`window.fake.followed.at(-1).left`), true);
 
   await page.evaluate(`window.fake.id = undefined`);
   await page.locator('button.play').click();
   await textIs(page, '.sample-status', 'Playing the sample.');
-  assert.equal(await page.evaluate(`window.fake.followed.length`), 1, 'a Frontier that gives an utterance no id still plays the sample');
+  assert.equal(await page.evaluate(`window.fake.followed.length`), 2, 'a Frontier that gives an utterance no id still plays the sample, and levels whose loss cannot be tried again were not followed again');
 });

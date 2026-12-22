@@ -196,11 +196,14 @@ const said = await context.speechSynthesis.speak({}, (event) => {
   if (event.kind === 'paused') heardFrom(event.playedMs, false);
   if (event.kind === 'resumed') heardFrom(event.playedMs, true);
 });
-if (said.ok) {
-  await context.methods.subscribe(said.value.applicationId, 'follow-levels', { id: said.value.id }, ({ frameMs, fromMs, loudness, bands, last }) => {
+const follow = async () => {
+  if (!said.ok) return;
+  const levels = await context.methods.subscribe(said.value.applicationId, 'follow-levels', { id: said.value.id }, ({ frameMs, fromMs, loudness, bands, last }) => {
     // from fromMs of its audio on, a frame for every frameMs (40) of it
   });
-}
+  if (levels.ok) levels.value.onLost?.((failure) => { if (failure.retriable) void follow(); });
+};
+await follow();
 ```
 
 - Each value is a number from 0, silent, to 1, as loud as Kokoro's voices get,
@@ -212,7 +215,10 @@ if (said.ok) {
   utterance's `started`, `paused` and `resumed` events say.
 - The first message is everything so far, so one who comes late misses
   nothing, and that holds for a while after the utterance is over. The
-  subscription ends after the message whose `last` is true.
+  subscription ends after the message whose `last` is true, and its `onLost`
+  is then told a Failure that is not retriable. One that is retriable says the
+  connection dropped: following again starts from `fromMs` 0 once more, so
+  each message's frames go where its `fromMs` says.
 - Another synthesizer need not offer this: its answer is then Unavailable, and
   a view does without.
 - A Frontier from before utterances had an id gives none, and there is then

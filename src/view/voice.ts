@@ -9,12 +9,16 @@ import { h } from './dom.ts';
 export interface Voice {
   element: HTMLElement;
   // Nothing moves until the utterance's sound starts, and a Frontier from
-  // before utterances had an id leaves the bars still.
+  // before utterances had an id leaves the bars still. Levels lost while the
+  // utterance lasts are followed again, from its start.
   follow(utterance: Utterance): Promise<void>;
   // Its sound goes on from playedMs, or stands still there.
   heard(playedMs: number, playing: boolean): void;
   stop(): void;
 }
+
+// How long after levels that were lost could not be followed again they are asked for once more.
+const AGAIN_MS = 1000;
 
 export function voiceOf(context: SurfaceContext): Voice {
   const bars = Array.from({ length: BANDS }, () => h('i'));
@@ -44,23 +48,38 @@ export function voiceOf(context: SurfaceContext): Voice {
     draw();
   };
   let leave: () => void = () => undefined;
+  let again: ReturnType<typeof setTimeout> | undefined;
 
   return {
     element,
     async follow(utterance) {
       const own = turn;
       if ((utterance.id as string | undefined) === undefined) return;
-      const followed = await context.methods.subscribe<Heard>(utterance.applicationId, 'follow-levels', { id: utterance.id }, (heard) => {
-        if (own !== turn) return;
-        frameMs = heard.frameMs;
-        bands.push(...heard.bands);
-      });
-      if (!followed.ok) {
-        void context.logger.warn(`The sample's levels could not be followed, so its bars stay still: ${followed.message}`);
-        return;
-      }
-      if (own === turn) leave = () => followed.value.unsubscribe();
-      else followed.value.unsubscribe();
+      const open = async (after: boolean): Promise<void> => {
+        const followed = await context.methods.subscribe<Heard>(utterance.applicationId, 'follow-levels', { id: utterance.id }, (heard) => {
+          if (own !== turn) return;
+          frameMs = heard.frameMs;
+          const from = Math.round(heard.fromMs / heard.frameMs);
+          bands.length = Math.min(bands.length, from);
+          while (bands.length < from) bands.push([]);
+          bands.push(...heard.bands);
+        });
+        if (!followed.ok) {
+          if (own !== turn) return;
+          if (after && ('unavailable' in followed || followed.retriable)) again = setTimeout(() => void open(true), AGAIN_MS);
+          else void context.logger.warn(`The sample's levels could not be followed, so its bars stay still: ${followed.message}`);
+          return;
+        }
+        if (own !== turn) {
+          followed.value.unsubscribe();
+          return;
+        }
+        leave = () => followed.value.unsubscribe();
+        followed.value.onLost?.((failure) => {
+          if (own === turn && failure.retriable) void open(true);
+        });
+      };
+      await open(false);
     },
     heard(playedMs, playing) {
       cancelAnimationFrame(drawing);
@@ -69,6 +88,7 @@ export function voiceOf(context: SurfaceContext): Voice {
       draw();
     },
     stop() {
+      clearTimeout(again);
       leave();
       leave = () => undefined;
       stop();

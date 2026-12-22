@@ -18,6 +18,7 @@ interface Fake {
   followed: { applicationId: string; methodId: string; input: unknown; left: boolean }[];
   tell(event: UtteranceEvent): void;
   hear(levels: unknown): void;
+  lose(failure: unknown): void;
   toasts: ToastInput[];
   refused: { read?: string; write?: string };
   change(key: string, value: unknown): void;
@@ -38,6 +39,7 @@ const fake = (): { fake: Fake; context: unknown } => {
     followed: [],
     tell: () => undefined,
     hear: () => undefined,
+    lose: () => undefined,
     toasts: [],
     refused: {},
     speaking: { ok: false, unavailable: true, message: 'No speech synthesizer is placed. Place one on a worker in the Speech tab of Settings.' },
@@ -91,7 +93,7 @@ const fake = (): { fake: Fake; context: unknown } => {
         const one = { applicationId, methodId, input, left: false };
         state.followed.push(one);
         state.hear = handler;
-        return { ok: true, value: { unsubscribe: () => { one.left = true; } } };
+        return { ok: true, value: { unsubscribe: () => { one.left = true; }, onLost: (lost: (failure: unknown) => void) => { state.lose = lost; } } };
       },
     },
     speechSynthesis: {

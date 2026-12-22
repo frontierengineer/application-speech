@@ -1,5 +1,6 @@
 import type { Store } from '../../../application';
 import { ACTIVITY_PREFIX, type ActivityRecord, recordOf } from '../activity.ts';
+import { watchStore } from '../watching.ts';
 
 export interface Records {
   // Each worker's record, by its key in the store.
@@ -11,7 +12,8 @@ export interface Records {
 
 // What each worker's engine keeps of its activity in the store, followed as
 // it changes: changed() is called each time one was read or went away, and
-// failed() with why one could not be read.
+// failed() with why one could not be read. All are read again once a watch
+// lost as a connection dropped is opened again.
 export function followRecords(store: Store, changed: () => void, failed: (reason: string) => void): Records {
   const held = new Map<string, ActivityRecord>();
   const reads = new Map<string, number>();
@@ -29,23 +31,25 @@ export function followRecords(store: Store, changed: () => void, failed: (reason
     else held.set(key, record);
     changed();
   };
-  const watched = store.watch(ACTIVITY_PREFIX, (change) => {
+  const forget = (key: string): void => {
+    reads.set(key, (reads.get(key) ?? 0) + 1);
+    held.delete(key);
+  };
+  const read = async (): Promise<void> => {
+    const keys = await store.list(ACTIVITY_PREFIX);
+    if (keys.ok) {
+      for (const key of [...held.keys()]) if (!keys.value.includes(key)) forget(key);
+      await Promise.all(keys.value.map(readOne));
+    } else failed(keys.message);
+    changed();
+  };
+  const watched = watchStore(store, ACTIVITY_PREFIX, (change) => {
     if (change.kind === 'written') {
       void readOne(change.key);
       return;
     }
-    reads.set(change.key, (reads.get(change.key) ?? 0) + 1);
-    held.delete(change.key);
+    forget(change.key);
     changed();
-  });
-  return {
-    held,
-    async read() {
-      const keys = await store.list(ACTIVITY_PREFIX);
-      if (keys.ok) await Promise.all(keys.value.map(readOne));
-      else failed(keys.message);
-      changed();
-    },
-    stop: () => watched.unsubscribe(),
-  };
+  }, () => void read());
+  return { held, read, stop: () => watched.unsubscribe() };
 }

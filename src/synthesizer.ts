@@ -14,6 +14,7 @@ import { type Speaker, Speakers } from './speakers.ts';
 import { speakable } from './speakable.ts';
 import { megabytes } from './text.ts';
 import { english, type KokoroVoice, voiceFor } from './voices.ts';
+import { watchStore } from './watching.ts';
 
 // How long opening an utterance, or getting ready, waits for the settings
 // before it goes on with what it has; and how long after a read of them that
@@ -371,12 +372,13 @@ export function kokoro(context: SpeechSynthesizerContext, machine: Machine, mode
   activity.setReadiness(settings.model, readinessNow());
   const settled = readSettings();
   const watches = [
-    quietly(() => context.store.watch('settings/', (change) => {
+    quietly(() => watchStore(context.store, 'settings/', (change) => {
       if (change.key === SETTINGS_KEY) void readSettings();
-    })),
-    quietly(() => context.store.watch(ACTIVITY_PREFIX, (change) => {
+    }, () => void readSettings())),
+    // A record absent after a drop may never have been written, so only a deletion that is told clears it.
+    quietly(() => watchStore(context.store, ACTIVITY_PREFIX, (change) => {
       if (change.key === activity.key && change.kind === 'deleted') activity.clear();
-    })),
+    }, () => undefined)),
   ];
   const started = within(machine, settled, SETTINGS_WAIT_MS).then(() => {
     if (!disposed) prepare(modelOf(settings.model, models));
