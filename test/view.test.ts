@@ -64,11 +64,15 @@ for (const mode of ['dark', 'light'] as const) {
     assert.deepEqual(await panel.evaluate<string[]>(undescribed), []);
     const empty = await open(mode, 'window.mountPanel(false)');
     await empty.locator('frontier-empty').waitFor();
+    assert.deepEqual(await empty.evaluate("(() => { const view = document.querySelector('frontier-empty'); return [view.querySelectorAll('svg').length, [...view.querySelectorAll('h2')].map((each) => each.textContent), [...view.querySelectorAll('p')].map((each) => each.textContent)]; })()"), [1, ['No speech yet'], []], 'with no speech yet it is an icon and a heading, and no line');
     assert.deepEqual(await empty.evaluate<string[]>(undescribed), []);
     const configuration = await open(mode, 'window.mountConfiguration()', { width: 560, height: 1240 });
     await configuration.locator('select[name="voice"]').waitFor();
     if (shots) await configuration.screenshot({ path: join(shots, `configuration-${mode}.png`) });
     assert.deepEqual(await configuration.evaluate<string[]>(undescribed), []);
+    assert.deepEqual(await configuration.evaluate<string[]>(`[...document.querySelectorAll('[data-info]')].map((each) => each.getAttribute('data-info') ?? '').filter((info) => /[.!?]\\s+\\S/.test(info))`), [], 'each in one sentence');
+    assert.equal(await configuration.evaluate<number>("document.querySelectorAll('.lead').length"), 0, 'and no paragraph explains the view');
+    assert.equal(await configuration.evaluate<string>("[...document.querySelectorAll('label small')].map((each) => each.textContent).find((each) => each.startsWith('0 chooses'))"), '0 chooses for the worker, one fewer than its cores and at most 8; a change loads Kokoro again.');
   });
 }
 
@@ -218,7 +222,7 @@ test('another model brings its own voices, each model keeps the one last picked 
   assert.deepEqual(await voices(page), [['American English', 2, 'Maple, female'], ['British English', 1, 'Vale, female']]);
   assert.equal(await page.evaluate(`document.querySelector('select[name="voice"]').value`), 'bf_vale', 'George gives way to the British voice it has');
   assert.equal(await textOf(page, 'select[name="voice"] option'), 'By language: Vale for British English, Maple otherwise');
-  assert.equal(await textOf(page, '.sample-hint'), 'Vale speaks with Kokoro v1.1-zh, which is not saved yet. Save to hear it.');
+  assert.equal(await textOf(page, '.sample-hint'), 'Vale speaks with Kokoro v1.1-zh, which is not saved yet.');
   assert.equal(await page.evaluate(`document.querySelector('button.play').disabled`), true, 'the saved model has no Vale to play');
   await page.locator('input[value="kokoro-v1.0"]').click();
   assert.equal(await page.evaluate(`document.querySelector('select[name="voice"]').value`), 'bm_george');
@@ -240,7 +244,7 @@ test('another model brings its own voices, each model keeps the one last picked 
   await tell(null);
   await page.waitForFunction(`document.querySelector('.readiness [data-worker="worker-1"]') === null`);
   await page.evaluate(`window.fake.change('activity/worker-2', undefined)`);
-  await textIs(page, '.readiness', 'How far each worker has got with the model shows here. Choose Speech in the Speech tab of Settings to run it on one.');
+  await textIs(page, '.readiness', 'No worker runs Speech, which the Speech tab of Settings chooses.');
 });
 
 test('the sample speaks exactly what its field holds, in the form\'s voice, its button stopping it while it plays, and keeps the text on this surface alone', { skip }, async () => {
@@ -249,7 +253,7 @@ test('the sample speaks exactly what its field holds, in the form\'s voice, its 
   const play = page.locator('button.play');
   await page.locator('.readiness [data-worker="worker-1"]').waitFor();
   assert.equal(await page.evaluate(`document.querySelector('textarea[name="sample"]').value`), SAMPLE);
-  assert.equal(await textOf(page, '.sample-hint'), 'Spoken in the chosen voice, saved or not. The model, the speed and the rest take effect once saved.');
+  assert.equal(await textOf(page, '.sample-hint'), '', 'nothing explains the sample under its field');
   assert.equal(await page.evaluate(`document.querySelector('textarea[name="sample"]').compareDocumentPosition(document.querySelector('button.play')) & Node.DOCUMENT_POSITION_FOLLOWING`), 4, 'the field is above its button');
 
   await play.click();
@@ -275,7 +279,7 @@ test('the sample speaks exactly what its field holds, in the form\'s voice, its 
   await page.evaluate(`window.fake.held = true`);
   await page.locator('input[value="kokoro-v1.0-int8"]').click();
   await play.click();
-  await textIs(page, '.sample-status', 'Playing the sample with what is saved, Kokoro v1.0 at speed 1. Save to hear it with your changes.');
+  await textIs(page, '.sample-status', 'Playing the sample with what is saved, Kokoro v1.0 at speed 1, and not with what is changed here.');
   assert.equal(await textOf(page, 'button.play'), 'Stop');
   assert.deepEqual(await page.evaluate<string[]>(undescribed), []);
   await field.fill('');

@@ -7,7 +7,6 @@ html, body { block-size: 100%; margin: 0; }
 .configuration { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--frontier-space-6); align-items: start; padding: var(--frontier-space-5); }
 .settings h1 { font-size: var(--frontier-font-size-heading-3); margin: 0; }
 .settings h2 { font-size: var(--frontier-font-size-heading-4); margin: 0; }
-.settings .lead { color: var(--frontier-color-text-muted); }
 .settings .models { display: grid; gap: var(--frontier-space-2); }
 .settings .models > * { margin: 0; }
 .settings label.model { inline-size: auto; align-items: flex-start; padding: var(--frontier-space-2) var(--frontier-space-3); border-radius: var(--frontier-radius-medium); background: var(--frontier-color-surface-sunken); }
@@ -23,7 +22,7 @@ html, body { block-size: 100%; margin: 0; }
 .settings label > small { display: block; font-weight: 400; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 .settings input[type="number"] { max-inline-size: 8rem; }
 .settings .buttons { display: flex; flex-wrap: wrap; gap: var(--frontier-space-2); }
-.settings .status:empty, .settings .sample-status:empty { display: none; }
+.settings .status:empty, .settings .sample-status:empty, .settings .sample-hint:empty { display: none; }
 .sample { position: sticky; inset-block-start: var(--frontier-space-5); display: grid; gap: var(--frontier-space-3); padding: var(--frontier-space-4); border-radius: var(--frontier-radius-large); background: var(--frontier-color-surface); box-shadow: var(--frontier-shadow-raised); }
 .sample > * { margin: 0; min-inline-size: 0; }
 .sample .buttons { align-items: center; justify-content: space-between; }

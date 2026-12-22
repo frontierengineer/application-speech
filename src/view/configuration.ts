@@ -139,7 +139,7 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
   const drawSample = (): void => {
     const picked = sampleVoice();
     const lacking = picked !== null && voiceFor(modelOf(saved.model).voices, picked.id, language) === null;
-    sampleHint.textContent = lacking ? t('sample.voice_unsaved', { voice: picked.title, model: modelOf(chosen().model).title }) : t('sample.hint');
+    sampleHint.textContent = lacking ? t('sample.voice_unsaved', { voice: picked.title, model: modelOf(chosen().model).title }) : '';
     const [label, described, drawn] = playing === null ? [t('sample.play'), t('info.sample'), 'play' as const] : [t('sample.stop'), t('info.sample_stop'), 'stop' as const];
     playButton.replaceChildren(icon(drawn), label);
     for (const [name, value] of Object.entries(info(label, described))) playButton.setAttribute(name, value);
@@ -232,7 +232,6 @@ export function mountConfiguration(context: ConfigurationContext): Configuration
 
   const form = h('form', { class: 'settings', novalidate: true, 'aria-label': t('settings.heading') },
     h('h1', {}, t('settings.heading')),
-    h('p', { class: 'lead' }, t('settings.lead')),
     h('fieldset', {}, h('legend', {}, t('settings.model')), h('div', { class: 'models' }, models), readiness),
     h('label', {}, t('settings.voice'), voice, h('small', {}, t('settings.voice_hint'))),
     h('label', { class: 'speed' }, h('span', { class: 'speed-head' }, t('settings.speed'), speedShown), speed, h('small', {}, t('settings.speed_hint'))),

@@ -94,7 +94,7 @@ export function mountActivity(context: PanelContext): PanelMountAnswer {
   const draw = (): void => {
     const ordered = [...records.held.entries()].sort(([, a], [, b]) => a.updatedAt - b.updatedAt);
     if (ordered.length === 0) {
-      workers.replaceChildren(ds('frontier-empty', {}, icon('wave'), h('h2', {}, t('panel.empty_heading')), h('p', {}, t('panel.empty'))));
+      workers.replaceChildren(ds('frontier-empty', {}, icon('wave'), h('h2', {}, t('panel.empty_heading'))));
     } else {
       workers.replaceChildren(...ordered.map(([key, record]) => sectionOf(key, record)));
     }
