@@ -49,7 +49,7 @@ const fake = (): { fake: Fake; context: unknown } => {
   };
   const table = (translations as Record<string, Record<string, string>>).en ?? {};
   const context = {
-    translate: (token: string) => table[token] ?? token,
+    translate: (token: string, values: Record<string, string | number> = {}) => (table[token] ?? token).replace(/\{([a-z]\w*)\}/g, (whole: string, name: string) => (name in values ? String(values[name]) : whole)),
     currentSurface: { language: () => 'en-US' },
     lifecycle: { onFocus: () => ({ unsubscribe() {} }), onBlur: () => ({ unsubscribe() {} }), isFocused: () => true, onUnmount: () => ({ unsubscribe() {} }) },
     surfacePreferences: {
